@@ -10,7 +10,7 @@
 | Push to `master` | No | Yes | Yes | No |
 | Tag `vX.Y.Z`, on a commit of `master` | Yes, after approval | Yes | Yes | Yes |
 
-A change that touches only the documentation (`*.md`, `LICENSE.txt`, `.gitignore`) runs nothing.
+A change that touches only the documentation (`*.md`, `LICENSE.txt`, `.gitignore`) runs nothing, and a change of the site runs only [pages.yml](pages.yml).
 
 ## Packages
 
@@ -21,6 +21,12 @@ A change that touches only the documentation (`*.md`, `LICENSE.txt`, `.gitignore
 | **FastWrappers-TSQL.dacpac** | Data-tier package, to publish with SqlPackage or Visual Studio | 2017+ |
 
 | **FastWrappers-TSQL.trust.sql** | Enables CLR and trusts the assembly, for the `.bak` and the `.dacpac` | 2017+ |
+
+The release also holds `SHA256SUMS`.
+
+## Site
+
+[pages.yml](pages.yml) publishes [site/](../../site) on https://arpe-io.github.io/FastWrappers-TSQL/. The pages are plain HTML and CSS. The files of the latest release are copied into `download/` at each deployment, and their version, size and SHA-256 replace the `@...@` placeholders ([site-downloads.ps1](../../scripts/site-downloads.ps1)): nothing to edit for a new version, unless its content changes. It runs after each release, when the site changes on `master`, or by hand.
 
 ## Signature
 

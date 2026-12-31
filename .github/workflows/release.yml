@@ -4,7 +4,7 @@ name: Build and Release Packages
 # A version tag (v1.2.0) also signs the assembly (SSL.com eSigner) and publishes the packages in a GitHub release.
 # The signing secrets are in the environment "release": only the tags v* can use it, after an approval.
 # The actions are pinned by commit: they run in the job that receives these secrets.
-# A change of the documentation alone runs nothing (GitHub does not apply paths-ignore to tags).
+# A change of the documentation or of the site (pages.yml) alone runs nothing (GitHub does not apply paths-ignore to tags).
 on:
   push:
     branches:
@@ -15,6 +15,9 @@ on:
       - '**.md'
       - 'LICENSE.txt'
       - '.gitignore'
+      - 'site/**'
+      - 'scripts/site-downloads.ps1'
+      - '.github/workflows/pages.yml'
   pull_request:
     branches:
       - master
@@ -22,6 +25,9 @@ on:
       - '**.md'
       - 'LICENSE.txt'
       - '.gitignore'
+      - 'site/**'
+      - 'scripts/site-downloads.ps1'
+      - '.github/workflows/pages.yml'
 
 permissions:
   contents: read
@@ -147,6 +153,10 @@ jobs:
           name: FastWrappers-TSQL-packages
           path: release
 
+      - name: Write the SHA-256 of the files
+        working-directory: release
+        run: sha256sum FastWrappers-TSQL.* | tee SHA256SUMS
+
       - name: Create the GitHub release
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
@@ -164,9 +174,10 @@ jobs:
             | **FastWrappers-TSQL.trust.sql** | Trusts the assembly, for the `.bak` and the `.dacpac` (`TRUSTWORTHY` stays OFF) | 2017+ |
 
             The assembly in the 3 packages is signed by Architecture & Performance (SSL.com).
-            See the [installation guide and the compatibility table](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/README.md#installation).
+            See the [installation guide](https://arpe-io.github.io/FastWrappers-TSQL/install.html) and the [compatibility table](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/README.md#compatibility).
           files: |
             release/FastWrappers-TSQL.dacpac
             release/FastWrappers-TSQL.bak
             release/FastWrappers-TSQL.sql
             release/FastWrappers-TSQL.trust.sql
+            release/SHA256SUMS

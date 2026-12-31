@@ -1,5 +1,7 @@
 # FastWrappers-TSQL
 
+**[Website: overview, installation guide and examples](https://arpe-io.github.io/FastWrappers-TSQL/)**
+
 A project to wrap FastTransfer and FastBCP in a CLR assembly so that they can be called from T-SQL through CLR stored procedures.
 As a reminder :
 - **FastTransfer** is a CLI that allows import from files or transfer of data between databases using streaming and parallel mechanisms for high performance
@@ -25,7 +27,7 @@ The assembly is an `UNSAFE` one (it starts processes), so SQL Server must trust 
 
 ### Installation Methods
 
-#### 1. **FastWrappers-TSQL.bak** (Recommended) 
+#### 1. **FastWrappers-TSQL.bak**
 SQL Server Backup file - **Requires SQL Server 2019 or higher**
 
 ✅ **Fastest installation method**  
@@ -46,7 +48,7 @@ GO
 sqlcmd -S YourServer -b -i FastWrappers-TSQL.trust.sql
 ```
 
-#### 2. **FastWrappers-TSQL.sql** (Alternative, also for older SQL Server versions)
+#### 2. **FastWrappers-TSQL.sql** (Recommended)
 Self-contained SQL script - **Compatible with SQL Server 2017 or higher** (`sp_add_trusted_assembly` is required)
 
 ✅ **Complete installation in a single script**  
