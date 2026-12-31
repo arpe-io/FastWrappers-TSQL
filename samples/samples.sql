@@ -1,7 +1,12 @@
--- Samples for FastWrappers-TSQL 1.3.0 (validated with FastTransfer 1.3.0 and FastBCP 1.9.0)
+-- Samples for FastWrappers-TSQL 1.4.0 (validated with FastTransfer 1.3.0 and FastBCP 1.9.0)
 -- Run them one at a time.
 
--- use SELECT [dbo].[EncryptString]('<YourPassWordToEncrypt>') to get the encrypted password
+-- To get an encrypted password, with the certificate of the server (see "Passwords encrypted with a key of the server" in the README):
+SELECT dbo.EncryptStringWithKey(
+	N'<YourPassWordToEncrypt>',
+	N'Certificate',
+	N'FastWrappersCert');
+-- or, with the public key of the assembly: SELECT dbo.EncryptString('<YourPassWordToEncrypt>')
 
 -- =====================================================================
 -- FastTransfer

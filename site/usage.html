@@ -83,26 +83,42 @@
           <code>@fileInput</code>. Columns are mapped by position, or by name with <code>@mapmethod = 'Name'</code>.</p>
 
         <h2 id="passwords" class="next">Passwords</h2>
+        <p>Two ways to protect them. In both, the password is neither in the T-SQL code nor on the command line of the
+          program (with FastTransfer 1.2, FastBCP 1.8.1, or later).</p>
         <div class="split">
           <div class="card">
-            <h3>Secret reference (recommended)</h3>
-            <p>With FastTransfer 1.2 or later. The password is neither in the T-SQL code nor on the command line:
-              FastTransfer reads it from the Windows Credential Manager, KeePass, a file or an environment variable.</p>
+            <h3>Encrypted with a certificate</h3>
+            <p>Everything stays in SQL Server. The certificate is in the <code>FastWrappers-TSQL</code> database: the users
+              of the procedures can use the password, not decrypt it. First, <a href="install.html#certificate">create
+              it</a>.</p>
           </div>
           <div class="card">
-            <h3>Encrypted value</h3>
-            <p>For FastBCP, or for a whole connection string: <code>dbo.EncryptString</code>. The key of the released
-              assembly is <b>public</b>, so this hides a password, it does not protect it.</p>
+            <h3>Secret reference</h3>
+            <p>If you already have a vault: the program reads the password from the Windows Credential Manager, KeePass, a
+              file or an environment variable.</p>
           </div>
         </div>
-<pre><code>     @sourceUser = 'etl_reader',
-     @sourcePasswordSecure = '{secret:file:erp_reader}',
+<pre><code>-- with the certificate
+DECLARE @pwd nvarchar(4000) = dbo.EncryptStringWithKey(
+     N'YourPassword',
+     N'Certificate',
+     N'FastWrappersCert');
 
--- or
-DECLARE @pwd nvarchar(4000) = dbo.EncryptString('YourPassword');
-...  @sourcePasswordSecure = @pwd,</code></pre>
-        <p>The secret is read by the SQL Server service account. How to store one:
-          <a href="https://fasttransfer-docs.arpe.io/latest/documentation/cli/secrets">secret references</a>.</p>
+EXEC dbo.xp_RunFastTransfer_secure
+     ...
+     @sourceUser = 'etl_reader',
+     @sourcePasswordSecure = @pwd,
+
+-- with a secret reference
+     @sourceUser = 'etl_reader',
+     @sourcePasswordSecure = '{secret:file:erp_reader}',</code></pre>
+        <p>Encrypt once, and keep the encrypted value in your code: it starts with <code>{cert:FastWrappersCert}</code>. A
+          whole connection string can be encrypted too, but it goes on the command line: put a secret reference in it.</p>
+        <p>A secret is read by the SQL Server service account. How to store one:
+          <a href="https://fasttransfer-docs.arpe.io/latest/documentation/cli/secrets">FastTransfer</a>,
+          <a href="https://fastbcp-docs.arpe.io/latest/documentation/cli/secrets">FastBCP</a>.</p>
+        <p class="note"><code>dbo.EncryptString</code>, the function of the previous versions, still works. Its key is
+          <b>public</b>: it hides a password, it does not protect it.</p>
 
         <h2 id="parallel" class="next">Parallelism</h2>
         <div class="table-scroll">
@@ -273,6 +289,8 @@ END CATCH</code></pre>
             <thead><tr><th>What you see</th><th>What to do</th></tr></thead>
             <tbody>
               <tr><td>Error 10327 or 10314: the assembly is not trusted</td><td>Run the <a href="install.html#trust">trust script</a> of the version installed</td></tr>
+              <tr><td>The directory is not allowed, or a list of allowed directories is needed</td><td>Add the directory of the program to <a href="install.html#directories"><code>dbo.AllowedDirectories</code></a></td></tr>
+              <tr><td>A value cannot be decrypted with the certificate</td><td>The certificate was created again: encrypt the password again. On another server: <a href="https://github.com/arpe-io/FastWrappers-TSQL#move-or-restore">open the master key</a></td></tr>
               <tr><td>Exit code 99 or 100</td><td>The license is missing, invalid or expired (100). Check that the service account can read it, or give <code>@license</code></td></tr>
               <tr><td>Login failed with a trusted connection</td><td>It is made with the SQL Server service account: give it access, or use a login</td></tr>
               <tr><td>Access denied on a file or a directory</td><td>Same account: give it the permission, on network shares too</td></tr>

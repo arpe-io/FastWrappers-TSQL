@@ -1,8 +1,8 @@
 ﻿/*
-Wrapper for FastTransfer (FastWrappers-TSQL 1.3.0, validated with FastTransfer 1.3.0)
+Wrapper for FastTransfer (FastWrappers-TSQL 1.4.0, validated with FastTransfer 1.3.0)
 
 Sample usage
--- use SELECT [dbo].[EncryptString]('<YourPassWordToEncrypt>') to get the encrypted password
+-- use dbo.EncryptStringWithKey (or dbo.EncryptString) to get the encrypted password
 
 EXEC dbo.xp_RunFastTransfer_secure
 	@fastTransferDir = 'D:\FastTransfer\latest',
@@ -70,7 +70,7 @@ CREATE PROCEDURE [dbo].[xp_RunFastTransfer_secure]
 	@license [nvarchar](4000) = NULL,
 	@loglevel nvarchar(50) = 'information',
 	@inferDataType [nvarchar](20) = NULL
-WITH EXECUTE AS CALLER
+WITH EXECUTE AS N'FastWrappers_KeyReader'
 AS
 EXTERNAL NAME [FastWrappers_TSQL].[FastWrapper.FastTransferCLR].[RunFastTransfer_Secure]
 GO

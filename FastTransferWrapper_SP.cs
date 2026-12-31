@@ -25,6 +25,14 @@ namespace FastWrapper
 			return new SqlString(encrypted);
 		}
 
+		// Same with a certificate or an asymmetric key of the database (see ServerKey). The function is
+		// dbo.EncryptStringWithKey: SSDT generates a second one, with the name of this method, in the .dacpac.
+		[SqlFunction(DataAccess = DataAccessKind.Read)]
+		public static SqlString EncryptWithKey(SqlString plainText, SqlString encoderType, SqlString keyName)
+		{
+			if (plainText.IsNull) return SqlString.Null;
+			return new SqlString(ServerKey.Encrypt(plainText.Value, encoderType.IsNull ? null : encoderType.Value, keyName.IsNull ? null : keyName.Value));
+		}
 
 
 		// --------------------------------------------------------------------
@@ -102,7 +110,12 @@ namespace FastWrapper
 			string targetConnectString = CliRunner.DecryptSecure(targetConnectStringSecure.IsNull ? null : targetConnectStringSecure.Value, "targetConnectStringSecure");
 			string targetPassword = CliRunner.DecryptSecure(targetPasswordSecure.IsNull ? null : targetPasswordSecure.Value, "targetPasswordSecure");
 
+			bool usesServerKey = false;
+			foreach (SqlString secure in new[] { sourceConnectStringSecure, sourcePasswordSecure, targetConnectStringSecure, targetPasswordSecure })
+				usesServerKey |= !secure.IsNull && ServerKey.IsEncrypted(secure.Value);
+
 			RunFastTransferInternal(
+			usesServerKey,
 			fastTransferDir,
 			sourceConnectionType,
 			sourceConnectString,
@@ -145,6 +158,7 @@ namespace FastWrapper
 		}
 
 		private static void RunFastTransferInternal(
+		bool usesServerKey,             // a value was encrypted with a key of the server: the directory must be in dbo.AllowedDirectories
 		SqlString fastTransferDir,		// 1) FastTransfer Binary Directory/Path e.g. ".\" or "C:\\tools\\MyFastTransfer" or "./fasttransfer"
 		SqlString sourceConnectionType, // see validSourceTypes
 		SqlString sourceConnectString,	// if provided, we skip server/user/password/etc.
@@ -495,13 +509,15 @@ namespace FastWrapper
 				}
 				exePath += "FastTransfer.exe";
 			}
+			exePath = AllowedDirectories.Check(exePath, usesServerKey);
 
 
 			// --------------------------------------------------------------------
 			// 3. Construct Command-Line Arguments
 			// --------------------------------------------------------------------
 			// The final invocation is: "exePath" <arguments>
-			var args = new ArgumentLine();
+			// Secret references: FastTransfer >= 1.2
+			var args = new ArgumentLine(CliRunner.IsAtLeast(exePath, new Version(1, 2, 0)));
 
 			args.Add("--sourceconnectiontype", srcConnType);
 
@@ -533,7 +549,7 @@ namespace FastWrapper
 					if (!string.IsNullOrEmpty(srcUserVal))
 						args.Add("--sourceuser", srcUserVal);
 					if (!string.IsNullOrEmpty(srcPasswordVal))
-						args.AddSecret("--sourcepassword", srcPasswordVal);
+						args.AddPassword("--sourcepassword", srcPasswordVal);
 				}
 
 				if (!string.IsNullOrEmpty(srcDatabaseVal))
@@ -572,7 +588,7 @@ namespace FastWrapper
 					if (!string.IsNullOrEmpty(tgtUserVal))
 						args.Add("--targetuser", tgtUserVal);
 					if (!string.IsNullOrEmpty(tgtPasswordVal))
-						args.AddSecret("--targetpassword", tgtPasswordVal);
+						args.AddPassword("--targetpassword", tgtPasswordVal);
 				}
 
 				if (!string.IsNullOrEmpty(tgtDatabaseVal))

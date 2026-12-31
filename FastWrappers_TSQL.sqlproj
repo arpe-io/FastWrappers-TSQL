@@ -33,7 +33,7 @@
     <GenerateCreateScript>True</GenerateCreateScript>
     <DacDescription>procedures de wrapping pour FastTransfer et FastBCP</DacDescription>
     <TargetFrameworkProfile />
-    <DacVersion>1.3.0.0</DacVersion>
+    <DacVersion>1.4.0.0</DacVersion>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
     <OutputPath>bin\Release\</OutputPath>
@@ -82,6 +82,7 @@
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="KeyProvider.cs" />
     <Compile Include="CliRunner.cs" />
+    <Compile Include="ServerKey.cs" />
     <Compile Include="FastBCPWrapper_SP.cs.cs" />
   </ItemGroup>
   <ItemGroup>
@@ -91,6 +92,13 @@
   </ItemGroup>
   <ItemGroup>
     <Build Include="FastWrapper_Roles.sql" />
+    <Build Include="FastWrappers_KeyReader.sql" />
+    <Build Include="AllowedDirectories.sql" />
+    <Build Include="EncryptStringWithKey.sql" />
+    <Build Include="CreateEncryptionCertificate.sql">
+      <!-- sys.symmetric_keys: the project has no reference to the system views -->
+      <SuppressTSqlWarnings>71502</SuppressTSqlWarnings>
+    </Build>
     <Build Include="xp_RunFastTransfer_secure.sql" />
     <Build Include="xp_RunFastBCP_secure.sql" />
   </ItemGroup>

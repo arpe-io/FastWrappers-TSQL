@@ -1,5 +1,5 @@
 -- =====================================================================
--- FastWrappers-TSQL 1.3.0 - Complete Installation Script
+-- FastWrappers-TSQL 1.4.0 - Complete Installation Script
 -- (validated with FastTransfer 1.3.0 and FastBCP 1.9.0)
 -- =====================================================================
 -- This script creates the FastWrappers-TSQL database with all
@@ -10,6 +10,22 @@
 -- 2. CLR integration enabled (see instructions below)
 -- 3. FastTransfer and FastBCP binaries available
 -- =====================================================================
+
+-- =====================================================================
+-- SETTINGS: certificate that encrypts the passwords (dbo.EncryptStringWithKey)
+-- =====================================================================
+-- Replace <CHANGE_ME> with a strong password of your own, and keep it in a safe place: it protects the
+-- master key of the FastWrappers-TSQL database, and is needed to move the database to another server.
+-- Left as it is, no certificate is created: run the script again, or dbo.CreateEncryptionCertificate, later.
+-- An existing certificate is always kept, unless @RebuildCertificate = 1: the passwords it encrypted can
+-- then no longer be read, and must be encrypted again.
+DROP TABLE IF EXISTS #FastWrappersSettings;
+GO
+DECLARE @MasterKeyPassword NVARCHAR(128) = N'<CHANGE_ME>';
+DECLARE @RebuildCertificate BIT = 0;
+
+SELECT @MasterKeyPassword AS MasterKeyPassword, @RebuildCertificate AS RebuildCertificate INTO #FastWrappersSettings;
+GO
 
 -- =====================================================================
 -- STEP 1: Enable CLR Integration (if not already enabled)
@@ -114,7 +130,7 @@ END
 -- Add to trusted list
 EXEC sys.sp_add_trusted_assembly 
     @hash = @hash,
-    @description = N'FastWrappers_TSQL Assembly v1.3.0';
+    @description = N'FastWrappers_TSQL Assembly v1.4.0';
 GO
 
 -- Now load the assembly (it's already trusted)
@@ -153,6 +169,46 @@ AS EXTERNAL NAME [FastWrappers_TSQL].[FastWrapper.FastTransferCLR].[EncryptStrin
 GO
 
 PRINT 'Function dbo.EncryptString created successfully.';
+GO
+
+-- The user that runs the procedures, the only one that can use the keys (it has no login)
+IF USER_ID('FastWrappers_KeyReader') IS NULL
+    CREATE USER [FastWrappers_KeyReader] WITHOUT LOGIN;
+GO
+GRANT CONNECT TO [FastWrappers_KeyReader];
+GO
+
+IF EXISTS (SELECT * FROM sys.objects WHERE name = 'EncryptStringWithKey' AND type IN ('FN', 'TF', 'IF', 'FS'))
+BEGIN
+    DROP FUNCTION [dbo].[EncryptStringWithKey];
+END
+GO
+
+CREATE FUNCTION [dbo].[EncryptStringWithKey](
+	@plainText [nvarchar](4000),
+	@encoderType [nvarchar](20) = N'Certificate',
+	@keyName [nvarchar](128) = N'FastWrappersCert')
+RETURNS [nvarchar](4000)
+WITH EXECUTE AS N'FastWrappers_KeyReader'
+AS EXTERNAL NAME [FastWrappers_TSQL].[FastWrapper.FastTransferCLR].[EncryptWithKey];
+GO
+
+PRINT 'Function dbo.EncryptStringWithKey created successfully.';
+GO
+
+-- Directories FastTransfer and FastBCP may be started from (an existing list is kept)
+IF OBJECT_ID('dbo.AllowedDirectories', 'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[AllowedDirectories]
+    (
+    	[DirectoryPath] [nvarchar](400) NOT NULL,
+    	CONSTRAINT [PK_AllowedDirectories] PRIMARY KEY ([DirectoryPath]),
+    	CONSTRAINT [CK_AllowedDirectories_FullPath] CHECK ([DirectoryPath] LIKE N'[A-Za-z]:\%' OR [DirectoryPath] LIKE N'\\_%')
+    );
+    PRINT 'Table dbo.AllowedDirectories created successfully.';
+END
+GO
+GRANT SELECT ON [dbo].[AllowedDirectories] TO [FastWrappers_KeyReader];
 GO
 
 -- =====================================================================
@@ -204,7 +260,7 @@ CREATE PROCEDURE [dbo].[xp_RunFastTransfer_secure]
 	@license [nvarchar](4000) = NULL,
 	@loglevel [nvarchar](50) = N'information',
 	@inferDataType [nvarchar](20) = NULL
-WITH EXECUTE AS CALLER
+WITH EXECUTE AS N'FastWrappers_KeyReader'
 AS EXTERNAL NAME [FastWrappers_TSQL].[FastWrapper.FastTransferCLR].[RunFastTransfer_Secure];
 GO
 
@@ -262,7 +318,7 @@ CREATE PROCEDURE [dbo].[xp_RunFastBCP_secure]
 	@loglevel [nvarchar](50) = N'Information',
 	@nobanner [bit] = 0,
 	@debug [bit] = 0
-WITH EXECUTE AS CALLER
+WITH EXECUTE AS N'FastWrappers_KeyReader'
 AS EXTERNAL NAME [FastWrappers_TSQL].[FastWrapper.FastBCPCLR].[RunFastBCP_Secure];
 GO
 
@@ -300,13 +356,92 @@ GRANT EXECUTE ON dbo.xp_RunFastTransfer_secure TO [FastTransfer_Executor];
 GRANT EXECUTE ON dbo.xp_RunFastBCP_secure TO [FastBCP_Executor];
 GRANT EXECUTE ON dbo.EncryptString TO [FastTransfer_Executor];
 GRANT EXECUTE ON dbo.EncryptString TO [FastBCP_Executor];
+GRANT EXECUTE ON dbo.EncryptStringWithKey TO [FastTransfer_Executor];
+GRANT EXECUTE ON dbo.EncryptStringWithKey TO [FastBCP_Executor];
 GO
 
 PRINT 'Permissions granted to [FastTransfer_Executor] and [FastBCP_Executor] roles.';
 GO
 
 -- =====================================================================
--- STEP 8: Verification
+-- STEP 8: Create the certificate that encrypts the passwords (see SETTINGS)
+-- =====================================================================
+
+CREATE OR ALTER PROCEDURE [dbo].[CreateEncryptionCertificate]
+	@MasterKeyPassword [nvarchar](128) = NULL,
+	@CertificateName [sysname] = N'FastWrappersCert',
+	@Rebuild [bit] = 0
+AS
+-- Creates the certificate of dbo.EncryptStringWithKey, protected by the master key of this database.
+-- An existing certificate is kept, unless @Rebuild = 1: the values it encrypted can then no longer be read.
+-- @MasterKeyPassword is needed only when the database has no master key.
+BEGIN
+	SET NOCOUNT ON;
+	SET XACT_ABORT ON;
+	DECLARE @sql [nvarchar](max);
+	DECLARE @exists [bit] = CASE WHEN CERT_ID(QUOTENAME(@CertificateName)) IS NULL THEN 0 ELSE 1 END;
+	DECLARE @hasMasterKey [bit] = CASE WHEN EXISTS (SELECT * FROM sys.symmetric_keys WHERE [name] = N'##MS_DatabaseMasterKey##') THEN 1 ELSE 0 END;
+
+	IF CHARINDEX(N'}', @CertificateName) > 0
+		THROW 50000, 'The name of the certificate cannot contain the character }.', 1;
+
+	IF @exists = 0 AND @hasMasterKey = 0 AND NULLIF(@MasterKeyPassword, N'') IS NULL
+		THROW 50000, 'The database has no master key: give its password in @MasterKeyPassword.', 1;
+
+	BEGIN TRANSACTION;
+
+	IF @exists = 1 AND @Rebuild = 1
+	BEGIN
+		SET @sql = N'DROP CERTIFICATE ' + QUOTENAME(@CertificateName) + N';';
+		EXEC (@sql);
+	END
+
+	IF @exists = 0 OR @Rebuild = 1
+	BEGIN
+		IF @hasMasterKey = 0
+		BEGIN
+			SET @sql = N'CREATE MASTER KEY ENCRYPTION BY PASSWORD = N''' + REPLACE(@MasterKeyPassword, N'''', N'''''') + N''';';
+			EXEC (@sql);
+		END
+		SET @sql = N'CREATE CERTIFICATE ' + QUOTENAME(@CertificateName) + N' WITH SUBJECT = N''FastWrappers-TSQL passwords'', EXPIRY_DATE = N''20991231'';';
+		EXEC (@sql);
+	END
+
+	SET @sql = N'GRANT CONTROL ON CERTIFICATE::' + QUOTENAME(@CertificateName) + N' TO [FastWrappers_KeyReader];';
+	EXEC (@sql);
+
+	COMMIT TRANSACTION;
+
+	IF @exists = 1 AND @Rebuild = 0
+		PRINT 'Certificate [' + @CertificateName + '] already exists: kept.';
+	ELSE
+	BEGIN
+		IF @exists = 1
+			PRINT 'Certificate [' + @CertificateName + '] created again: encrypt the passwords again, the previous values can no longer be read.';
+		ELSE
+			PRINT 'Certificate [' + @CertificateName + '] created.';
+		IF @hasMasterKey = 1
+			PRINT 'The existing master key of the database is used: its password is not changed.';
+		PRINT 'Back it up now, with BACKUP CERTIFICATE ... WITH PRIVATE KEY: without it, the encrypted values cannot be read.';
+	END
+END
+GO
+
+-- (the placeholder is cut in two so that a "replace all" does not change it here)
+DECLARE @password NVARCHAR(128), @rebuild BIT;
+SELECT @password = NULLIF(MasterKeyPassword, N'<CHANGE' + N'_ME>'), @rebuild = RebuildCertificate FROM #FastWrappersSettings;
+DROP TABLE #FastWrappersSettings;
+
+IF CERT_ID('FastWrappersCert') IS NULL AND @password IS NULL
+    PRINT 'No certificate created: the password of the SETTINGS was not changed.';
+ELSE
+    EXEC dbo.CreateEncryptionCertificate
+        @MasterKeyPassword = @password,
+        @Rebuild = @rebuild;
+GO
+
+-- =====================================================================
+-- STEP 9: Verification
 -- =====================================================================
 
 PRINT '';
@@ -326,6 +461,22 @@ IF EXISTS (SELECT * FROM sys.objects WHERE name = 'EncryptString' AND type = 'FS
     PRINT '[OK] Function [dbo].[EncryptString] is created';
 ELSE
     PRINT '[ERROR] Function [dbo].[EncryptString] is NOT created!';
+
+IF EXISTS (SELECT * FROM sys.objects WHERE name = 'EncryptStringWithKey' AND type = 'FS')
+    PRINT '[OK] Function [dbo].[EncryptStringWithKey] is created';
+ELSE
+    PRINT '[ERROR] Function [dbo].[EncryptStringWithKey] is NOT created!';
+
+-- Check the certificate and the allowed directories
+IF CERT_ID('FastWrappersCert') IS NOT NULL
+    PRINT '[OK] Certificate [FastWrappersCert] exists';
+ELSE
+    PRINT '[TO DO] No certificate [FastWrappersCert]: dbo.EncryptStringWithKey needs one';
+
+IF EXISTS (SELECT * FROM dbo.AllowedDirectories)
+    PRINT '[OK] Table [dbo].[AllowedDirectories] is filled';
+ELSE
+    PRINT '[TO DO] Table [dbo].[AllowedDirectories] is empty: add the directories of FastTransfer and FastBCP';
 
 -- Check FastTransfer stored procedure
 IF EXISTS (SELECT * FROM sys.objects WHERE name = 'xp_RunFastTransfer_secure' AND type = 'PC')
@@ -358,13 +509,16 @@ PRINT '1. Add users to the executor roles:';
 PRINT '   ALTER ROLE [FastTransfer_Executor] ADD MEMBER [YourUserName];';
 PRINT '   ALTER ROLE [FastBCP_Executor] ADD MEMBER [YourUserName];';
 PRINT '';
-PRINT '2. Test the EncryptString function:';
-PRINT '   SELECT dbo.EncryptString(''TestPassword'');';
+PRINT '2. Allow the directories of the programs:';
+PRINT '   INSERT dbo.AllowedDirectories VALUES (N''D:\FastTransfer''), (N''D:\FastBCP'');';
 PRINT '';
-PRINT '3. Run a test migration with FastTransfer:';
+PRINT '3. Back up the certificate, then encrypt a password with it:';
+PRINT '   SELECT dbo.EncryptStringWithKey(N''TestPassword'', N''Certificate'', N''FastWrappersCert'');';
+PRINT '';
+PRINT '4. Run a test migration with FastTransfer:';
 PRINT '   EXEC dbo.xp_RunFastTransfer_secure @fastTransferDir = ''...'', ...';
 PRINT '';
-PRINT '4. Run a test export with FastBCP:';
+PRINT '5. Run a test export with FastBCP:';
 PRINT '   EXEC dbo.xp_RunFastBCP_secure @fastBCPDir = ''...'', ...';
 PRINT '';
 PRINT '=====================================================================';

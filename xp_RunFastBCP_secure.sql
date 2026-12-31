@@ -1,4 +1,4 @@
-﻿-- Wrapper for FastBCP (FastWrappers-TSQL 1.3.0, validated with FastBCP 1.9.0)
+﻿-- Wrapper for FastBCP (FastWrappers-TSQL 1.4.0, validated with FastBCP 1.9.0)
 
 -- Sample usage of the xp_RunFastBCP_secure stored procedure
 -- EXEC dbo.xp_RunFastBCP_secure
@@ -131,7 +131,7 @@ CREATE PROCEDURE [dbo].[xp_RunFastBCP_secure]
 @loglevel nvarchar(50) = 'Information',
 @nobanner [bit] = 0,
 @debug [bit] = 0
-WITH EXECUTE AS CALLER
+WITH EXECUTE AS N'FastWrappers_KeyReader'
 AS
 EXTERNAL NAME [FastWrappers_TSQL].[FastWrapper.FastBCPCLR].[RunFastBCP_Secure]
 GO
