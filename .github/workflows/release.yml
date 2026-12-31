@@ -2,6 +2,7 @@ name: Build and Release Packages
 
 # Every push and pull request builds and validates the packages (kept as workflow artifacts).
 # A version tag (v1.2.0 or 1.2.0) also publishes them in a GitHub release.
+# A change of the documentation alone runs nothing (GitHub does not apply paths-ignore to tags).
 on:
   push:
     branches:
@@ -9,9 +10,17 @@ on:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
       - '[0-9]+.[0-9]+.[0-9]+'
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE.txt'
+      - '.gitignore'
   pull_request:
     branches:
       - master
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE.txt'
+      - '.gitignore'
 
 permissions:
   contents: read

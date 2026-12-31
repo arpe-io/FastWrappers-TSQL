@@ -10,6 +10,8 @@
 | Push to `master` | Yes | Yes | No |
 | Tag `vX.Y.Z` or `X.Y.Z` | Yes | Yes | Yes |
 
+A change that touches only the documentation (`*.md`, `LICENSE.txt`, `.gitignore`) runs nothing.
+
 ## Packages
 
 | File | Description | SQL Server |
@@ -29,7 +31,11 @@ The logic is in [Build-Packages.ps1](../scripts/Build-Packages.ps1). Any failed 
 - the `.bak` can be restored, with the logical file names given in the README
 - the CLR function `dbo.EncryptString` runs after each of these installations
 
-FastTransfer and FastBCP are not available on the runner: the procedures are created and the CLR assembly is loaded, but no transfer or export is run.
+FastTransfer and FastBCP are not available on the runner: the procedures are created and the CLR assembly is loaded, but no transfer or export is run. Before a release, run the integration tests on an instance where the new version is installed, with the binaries and a license:
+
+```powershell
+powershell -File tests\Test-Integration.ps1 -ServerInstance 'localhost\SS2025' -WorkDir D:\temp\fwit
+```
 
 ## How to Create a New Release
 
