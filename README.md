@@ -9,12 +9,12 @@ As a reminder :
 
 ## Compatibility
 
-| FastWrappers-TSQL | FastTransfer | FastBCP | SQL Server (.bak) | SQL Server (.sql) |
-|---|---|---|---|---|
-| 1.4.0 | 1.3.x (validated with 1.3.0) | 1.6 to 1.9, with the options of 1.6 (validated with 1.9.0) | 2019+ | 2017+ |
-| 1.3.0 | 1.3.x (validated with 1.3.0) | 1.6 to 1.9, with the options of 1.6 (validated with 1.9.0) | 2019+ | 2017+ |
-| 1.2.0 | 0.18.x (validated with 0.18.2) | 1.6.x (validated with 1.6.7) | 2019+ | 2017+ |
-| 1.1.0 | 0.18.x | 1.4.x | 2019+ | 2017+ |
+| FastWrappers-TSQL | FastTransfer | FastBCP | SQL Server |
+|---|---|---|---|
+| 1.4.0 | 1.3.x (validated with 1.3.0) | 1.6 to 1.9, with the options of 1.6 (validated with 1.9.0) | 2017+ |
+| 1.3.0 | 1.3.x (validated with 1.3.0) | 1.6 to 1.9, with the options of 1.6 (validated with 1.9.0) | 2017+ |
+| 1.2.0 | 0.18.x (validated with 0.18.2) | 1.6.x (validated with 1.6.7) | 2017+ |
+| 1.1.0 | 0.18.x | 1.4.x | 2017+ |
 
 An older FastTransfer refuses the options it does not have (not tested with this release): `adbc_*` types and `@method = 'Physical'` need FastTransfer 1.0, `backup_*` sources and `@loadMode = 'Create'` 1.1, secret references 1.2, `adbc_informix` 1.3.
 
@@ -22,73 +22,27 @@ To check the version installed on a server: `SELECT clr_name FROM [FastWrappers-
 
 ## Installation
 
-Download the latest release from the [Releases page](https://github.com/arpe-io/FastWrappers-TSQL/releases). Each release provides 3 installation options, and a script that trusts the assembly for two of them.
+Download `FastWrappers-TSQL.sql` from the [Releases page](https://github.com/arpe-io/FastWrappers-TSQL/releases), and run it as `sysadmin`, in SSMS or with `sqlcmd`. It works on **SQL Server 2017 or later**, and can be run again.
 
-The assembly is an `UNSAFE` one (it starts processes), so SQL Server must trust it. **`TRUSTWORTHY` is not needed and stays `OFF`** with the 3 options. From 1.3.0, the assembly is also signed by Architecture & Performance (Authenticode, SSL.com).
-
-### Installation Methods
-
-#### 1. **FastWrappers-TSQL.bak**
-SQL Server Backup file - **Requires SQL Server 2019 or higher**
-
-✅ **Fastest installation method**  
-✅ **Pre-configured database with all objects**
-
-⚠️ **Run `FastWrappers-TSQL.trust.sql` after the restore**: it enables CLR and trusts the assembly (see [Trusting the assembly](#trusting-the-assembly))
-
-**Installation:**
-```sql
--- Restore the database
-RESTORE DATABASE [FastWrappers-TSQL] 
-FROM DISK = 'C:\path\to\FastWrappers-TSQL.bak' 
-WITH MOVE 'FastWrappers-TSQL' TO 'C:\path\to\FastWrappers-TSQL.mdf',
-     MOVE 'FastWrappers-TSQL_log' TO 'C:\path\to\FastWrappers-TSQL_log.ldf';
-GO
-```
 ```powershell
-sqlcmd -S YourServer -b -i FastWrappers-TSQL.trust.sql
+sqlcmd -S YourServer -b -i FastWrappers-TSQL.sql
 ```
 
-#### 2. **FastWrappers-TSQL.sql** (Recommended)
-Self-contained SQL script - **Compatible with SQL Server 2017 or higher** (`sp_add_trusted_assembly` is required)
-
-✅ **Complete installation in a single script**  
-✅ **Includes database creation, CLR activation, trusted assembly configuration, and all objects**  
-✅ **No post-installation configuration needed**  
-✅ **Can be run again to upgrade an existing installation**
-
-**Installation:**
-```sql
--- Simply execute the script in SSMS or using sqlcmd
-sqlcmd -S YourServer -i FastWrappers-TSQL.sql
-```
+To encrypt your passwords with a certificate of your server, first set its password at the top of the script ([how](#passwords-encrypted-with-a-key-of-the-server)).
 
 **What's included:**
 - Database creation with proper settings (an existing `FastWrappers-TSQL` database is kept unless `@AllowDatabaseDrop = 1` is set at the top of the script)
 - CLR integration enabled
-- Assembly registration with `sp_add_trusted_assembly` (secure method)
+- Assembly trusted by its hash ([how](#trusting-the-assembly))
 - All stored procedures and functions
-- Security roles (FastTransfer_Executor, FastBCP_Executor)
-- A certificate to encrypt the passwords, if you set its password at the top of the script ([how](#passwords-encrypted-with-a-key-of-the-server))
-
-#### 3. **FastWrappers-TSQL.dacpac** (for Visual Studio or SqlPackage deployments)
-Data-tier package - **Compatible with SQL Server 2017 or higher**
-
-⚠️ **Run `FastWrappers-TSQL.trust.sql` before the deployment**: it enables CLR and trusts the assembly (see [Trusting the assembly](#trusting-the-assembly)). Without it, the deployment fails with error 10327 (the assembly is not trusted).
-
-**Installation:**
-```powershell
-sqlcmd -S YourServer -b -i FastWrappers-TSQL.trust.sql
-SqlPackage /Action:Publish /SourceFile:FastWrappers-TSQL.dacpac /TargetServerName:YourServer /TargetDatabaseName:FastWrappers-TSQL /TargetTrustServerCertificate:True /p:IncludeCompositeObjects=True
-```
+- Security roles (FastTransfer_Executor, FastBCP_Executor), with their permissions
+- The certificate that encrypts the passwords, if you set its password
 
 ### Upgrading
 
-- **With the .sql script**: run the new script on the server. The existing database is kept, the assembly, the procedures and the function are recreated, and the hash of the previous assembly is removed from `sys.trusted_assemblies`.
-- **With the .bak file**: back up the certificate of the passwords first ([how](#2-back-the-certificate-up)): it is replaced, with the list of the allowed directories. Then restore the new backup with `REPLACE`, then run the `FastWrappers-TSQL.trust.sql` of the new version. It also removes the hashes of the previous versions.
-- **With the .dacpac**: run the `FastWrappers-TSQL.trust.sql` of the new version, then deploy. The hash of the version being replaced is kept until the next run of the script.
+Run the new script, whatever the file used for the previous installation. The database, the members of the roles, the certificate and the allowed directories are kept. The assembly, the procedures and the functions are created again.
 
-⚠️ **`TRUSTWORTHY` is turned off** (from 1.3.0) when a previous installation left it `ON`: the `.dacpac` used to set it, and this README used to propose it for development servers. If you added objects of your own to this database that rely on it, check them before upgrading.
+⚠️ **`TRUSTWORTHY` is turned off** when a previous installation left it `ON`. If you added objects of your own to this database that rely on it, check them before upgrading.
 
 **Upgrading from 1.3.x**: no parameter was renamed or removed, and the encrypted values you have still work. The procedures now run as the user `FastWrappers_KeyReader`: this changes nothing for the callers.
 
@@ -97,29 +51,15 @@ SqlPackage /Action:Publish /SourceFile:FastWrappers-TSQL.dacpac /TargetServerNam
 - A `@query`, `@dataDrivenQuery` or `@license` of 4000 characters or more is **refused**. SQL Server used to cut it without an error, and the cut query was run. Put a long query in a file and use `@fileInput` (`@inputFile` with FastBCP).
 - When the call is **cancelled** (stop in SSMS, client timeout, `KILL`), the FastTransfer or FastBCP process is stopped too. It used to go on in the background.
 
-**Upgrading from 1.1.x**: no parameter was renamed or removed, existing calls keep working. The `.sql` script now also removes the `RunFastTransfer_Secure` / `RunFastBCP_Secure` procedures generated by a `.bak` or dacpac deployment, which used to block the upgrade.
+**Upgrading from 1.1.x**: no parameter was renamed or removed, existing calls keep working.
 
-⚠️ **Upgrading from 1.0.x installed with the .sql script**: the FastBCP parameters are now the same as in the `.bak` and in this README. Rename `@fastBcpDir` → `@fastBCPDir`, `@sourceConnectStringEnc` → `@sourceconnectStringSecure`, `@sourcepasswordEnc` → `@sourcepasswordSecure` and `@trusted` → `@isTrusted` in your calls. The FastBCP formatting parameters (`@delimiter`, `@dateformat`, `@encoding`, `@decimalSeparator`, `@boolformat`) now default to `NULL`, so FastBCP's own defaults apply.
+⚠️ **Upgrading from 1.0.x**: some FastBCP parameters have another name. Rename `@fastBcpDir` → `@fastBCPDir`, `@sourceConnectStringEnc` → `@sourceconnectStringSecure`, `@sourcepasswordEnc` → `@sourcepasswordSecure` and `@trusted` → `@isTrusted` in your calls. The FastBCP formatting parameters (`@delimiter`, `@dateformat`, `@encoding`, `@decimalSeparator`, `@boolformat`) now default to `NULL`, so FastBCP's own defaults apply.
 
 ### Trusting the assembly
 
-The `.sql` script trusts the assembly itself: nothing to do. With the `.bak` or the `.dacpac`, run `FastWrappers-TSQL.trust.sql`, from the same release, as `sysadmin`. It can be run again. It:
-- enables CLR integration
-- adds the hash of the assembly of this release to `sys.trusted_assemblies` (`sp_add_trusted_assembly`), and removes the hashes of the previous versions
-- sets `TRUSTWORTHY` to `OFF` on the database if it was `ON`
+The assembly starts processes, so it is an `UNSAFE` one, and SQL Server must trust it. The script does it, with nothing to set: it adds the hash of the assembly to `sys.trusted_assemblies` (`sp_add_trusted_assembly`), and removes the one of the previous version. Only this exact assembly is trusted, and **`TRUSTWORTHY` stays `OFF`**.
 
-Only this exact assembly is trusted, so the script of each new version must be run.
-
-#### Trusting the publisher instead (optional)
-
-As the assembly is signed, SQL Server can trust the certificate that signs it. Set `@TrustPublisher = 1` at the top of `FastWrappers-TSQL.trust.sql`: the script creates the certificate (public part) and a login made from it in `master`, and grants `UNSAFE ASSEMBLY` to this login, which cannot connect.
-
-| | Hash (default) | Publisher certificate |
-|---|---|---|
-| What is trusted | This assembly only | Every assembly signed by Architecture & Performance |
-| New version | Run the script of the new version | Nothing to do, until the certificate is renewed |
-
-Keep the hash unless you upgrade many servers with the `.bak` or the `.dacpac`.
+The assembly is also signed by Architecture & Performance (Authenticode, SSL.com).
 
 ⚠️ Do not grant `UNSAFE ASSEMBLY` from the **strong name key** of the assembly (`CREATE ASYMMETRIC KEY`): this key is public, in this repository. Anyone could sign an assembly with it.
 
@@ -150,7 +90,7 @@ From 1.4.0, `dbo.EncryptStringWithKey` encrypts a password or a connection strin
 
 #### 1. Create the certificate
 
-With the `.sql` script, replace `<CHANGE_ME>` in the `SETTINGS`, at the top, before you run it:
+In the script, replace `<CHANGE_ME>` in the `SETTINGS`, at the top, before you run it:
 
 ```sql
 DECLARE @MasterKeyPassword NVARCHAR(128) = N'<CHANGE_ME>';
@@ -161,7 +101,7 @@ DECLARE @RebuildCertificate BIT = 0;
 - Certificate already there: it is **kept**, whatever the password.
 - `@RebuildCertificate = 1`: it is created again. The passwords it encrypted can no longer be read, and must be encrypted again.
 
-After an installation with the `.bak` or the `.dacpac`, or later, use the procedure that the script calls (`db_owner` only):
+To create it later, run the script again, or the procedure that it calls (`db_owner` only):
 
 ```sql
 EXEC dbo.CreateEncryptionCertificate
@@ -234,11 +174,16 @@ GRANT CONTROL ON ASYMMETRIC KEY::MyKey TO FastWrappers_KeyReader;
 
 #### Move or restore
 
-| Case | What to do |
-|---|---|
-| Upgrade with the `.sql` or the `.dacpac` | Nothing: the certificate and the directories are kept |
-| Upgrade with the `.bak` | Both are **replaced** by an empty database: restore the certificate (below), and fill the directories again |
-| Database restored on another server | `OPEN MASTER KEY DECRYPTION BY PASSWORD = '...'; ALTER MASTER KEY ADD ENCRYPTION BY SERVICE MASTER KEY;` |
+An upgrade keeps the certificate and the directories: nothing to do.
+
+When the database is **restored on another server**, open its master key once, with the password of the installation:
+
+```sql
+OPEN MASTER KEY DECRYPTION BY PASSWORD = '<the password of the installation>';
+ALTER MASTER KEY ADD ENCRYPTION BY SERVICE MASTER KEY;
+```
+
+To use the same encrypted values with a **new installation**, restore the certificate from its backup. Run the script without changing its password, then:
 
 ```sql
 CREATE MASTER KEY ENCRYPTION BY PASSWORD = '<a strong password>';
@@ -306,13 +251,7 @@ ALTER ROLE [FastBCP_Executor] ADD MEMBER [YourUserName];
 GO
 ```
 
-**Note:** Both roles can also run **dbo.EncryptStringWithKey**. For **dbo.EncryptString**, the `.sql` script grants it to both roles; with the `.bak` or the `.dacpac`, grant it explicitly:
-
-```sql
-GRANT EXECUTE ON dbo.EncryptString TO [FastTransfer_Executor];
-GRANT EXECUTE ON dbo.EncryptString TO [FastBCP_Executor];
-GO
-```
+**Note:** Both roles can also run the encryption functions, `dbo.EncryptStringWithKey` and `dbo.EncryptString`.
 
 ## Available Stored Procedures
 

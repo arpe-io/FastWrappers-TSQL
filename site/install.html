@@ -45,43 +45,19 @@
         </ul>
 
         <h2 id="files" class="next">2. Install the procedures</h2>
-        <p>Take the <b>script</b>, unless you have a reason to prefer another file: it does everything in one run.</p>
-        <div class="table-scroll">
-          <table>
-            <thead><tr><th>FastWrappers-TSQL @VERSION@</th><th>File</th><th>SQL Server</th><th>Size</th><th>SHA-256</th></tr></thead>
-            <tbody>
-              <tr><td><b>Script</b>: installs or upgrades</td><td><a href="download/@SQL_FILE@" download>@SQL_FILE@</a></td><td>2017+</td><td class="nowrap">@SQL_SIZE@</td><td class="sha"><code>@SQL_SHA256@</code></td></tr>
-              <tr><td><b>Backup</b> of the database</td><td><a href="download/FastWrappers-TSQL.bak" download>FastWrappers-TSQL.bak</a></td><td>2019+</td><td class="nowrap">@BAK_SIZE@</td><td class="sha"><code>@BAK_SHA256@</code></td></tr>
-              <tr><td><b>Data-tier package</b></td><td><a href="download/FastWrappers-TSQL.dacpac" download>FastWrappers-TSQL.dacpac</a></td><td>2017+</td><td class="nowrap">@DACPAC_SIZE@</td><td class="sha"><code>@DACPAC_SHA256@</code></td></tr>
-              <tr><td><b>Trust script</b>, for the backup and the package</td><td><a href="download/@TRUST_FILE@" download>@TRUST_FILE@</a></td><td>2017+</td><td class="nowrap">@TRUST_SIZE@</td><td class="sha"><code>@TRUST_SHA256@</code></td></tr>
-            </tbody>
-          </table>
-        </div>
-        <p class="note">To check a file: <code>Get-FileHash .\@SQL_FILE@</code> in PowerShell gives its SHA-256
-          (in capitals). The values are also in <a href="download/SHA256SUMS">SHA256SUMS</a>. Previous versions are on
-          <a href="https://github.com/arpe-io/FastWrappers-TSQL/releases">GitHub</a>.</p>
-
-        <h3 id="script">With the script</h3>
-        <p>To encrypt your passwords with a certificate of your server, first replace <code>&lt;CHANGE_ME&gt;</code> at the
-          top of the script with a strong password (<a href="#certificate">more</a>). Then run it as <code>sysadmin</code>,
-          in SSMS or with <code>sqlcmd</code>:</p>
+        <p>One script does everything, on SQL Server 2017 or later. It installs and upgrades, and can be run again.</p>
+        <ol class="steps">
+          <li>Download <a href="download/@SQL_FILE@" download><b>@SQL_FILE@</b></a> (@SQL_SIZE@).</li>
+          <li>To encrypt your passwords with a certificate of your server, replace <code>&lt;CHANGE_ME&gt;</code> at its top
+            with a strong password (<a href="#certificate">more</a>).</li>
+          <li>Run it as <code>sysadmin</code>, in SSMS or with <code>sqlcmd</code>:</li>
+        </ol>
 <pre><code>sqlcmd -S YourServer -b -i @SQL_FILE@</code></pre>
         <p>It creates the <code>FastWrappers-TSQL</code> database, enables CLR, trusts the assembly by its hash, and creates
           the procedures and the roles.</p>
-
-        <h3 id="backup">With the backup</h3>
-        <p>Restore it, then run the trust script:</p>
-<pre><code>RESTORE DATABASE [FastWrappers-TSQL]
-FROM DISK = 'C:\path\to\FastWrappers-TSQL.bak'
-WITH MOVE 'FastWrappers-TSQL' TO 'C:\path\to\FastWrappers-TSQL.mdf',
-     MOVE 'FastWrappers-TSQL_log' TO 'C:\path\to\FastWrappers-TSQL_log.ldf';</code></pre>
-<pre><code>sqlcmd -S YourServer -b -i @TRUST_FILE@</code></pre>
-
-        <h3 id="dacpac">With the data-tier package</h3>
-        <p>Run the trust script <b>first</b>: without it, the deployment fails with error 10327.</p>
-<pre><code>sqlcmd -S YourServer -b -i @TRUST_FILE@
-SqlPackage /Action:Publish /SourceFile:FastWrappers-TSQL.dacpac /TargetServerName:YourServer `
-  /TargetDatabaseName:FastWrappers-TSQL /TargetTrustServerCertificate:True /p:IncludeCompositeObjects=True</code></pre>
+        <p class="note">SHA-256 of the file: <code class="hash">@SQL_SHA256@</code>. To check it before step 2:
+          <code>Get-FileHash .\@SQL_FILE@</code> in PowerShell (in capitals). Previous versions are on
+          <a href="https://github.com/arpe-io/FastWrappers-TSQL/releases">GitHub</a>.</p>
 
         <h2 id="access" class="next">3. Give access</h2>
         <p>In the <code>FastWrappers-TSQL</code> database, add the users to the role they need:</p>
@@ -89,9 +65,6 @@ SqlPackage /Action:Publish /SourceFile:FastWrappers-TSQL.dacpac /TargetServerNam
 CREATE USER [DOMAIN\etl_user] FOR LOGIN [DOMAIN\etl_user];
 ALTER ROLE [FastTransfer_Executor] ADD MEMBER [DOMAIN\etl_user];  -- transfers
 ALTER ROLE [FastBCP_Executor] ADD MEMBER [DOMAIN\etl_user];       -- exports</code></pre>
-        <p>After an installation with the backup or the package, also grant the encryption function:</p>
-<pre><code>GRANT EXECUTE ON dbo.EncryptString TO [FastTransfer_Executor];
-GRANT EXECUTE ON dbo.EncryptString TO [FastBCP_Executor];</code></pre>
         <div class="callout">
           <p><b>Give these roles to trusted users only.</b> Their members choose the servers, the files and, unless you
             <a href="#directories">list the allowed ones</a>, the directory of the program that runs under the SQL Server
@@ -101,7 +74,7 @@ GRANT EXECUTE ON dbo.EncryptString TO [FastBCP_Executor];</code></pre>
         <h2 id="certificate" class="next">4. Protect the passwords</h2>
         <p>A certificate of the <code>FastWrappers-TSQL</code> database encrypts them. The script creates it if you set the
           password at its top. An existing certificate is kept, unless you set <code>@RebuildCertificate = 1</code>: the
-          passwords it encrypted must then be encrypted again. With the backup or the package, or later:</p>
+          passwords it encrypted must then be encrypted again. To create it later:</p>
 <pre><code>EXEC dbo.CreateEncryptionCertificate
      @MasterKeyPassword = N'a strong password';</code></pre>
         <p>Keep this password: it is needed to move the database to another server. Then <b>back up the certificate</b>:
@@ -130,30 +103,14 @@ SELECT [FastWrappers-TSQL].dbo.EncryptString('test');                           
     <section>
       <div class="wrap">
         <h2 id="trust">Why the assembly must be trusted</h2>
-        <p class="intro">It starts programs, so it is an <code>UNSAFE</code> assembly: SQL Server loads it only if it is
-          trusted. <code>TRUSTWORTHY</code> is <b>not</b> needed, and is set back to <code>OFF</code> if a previous version
-          left it on.</p>
-        <div class="table-scroll">
-          <table>
-            <thead><tr><th></th><th>By hash (default)</th><th>By publisher (optional)</th></tr></thead>
-            <tbody>
-              <tr><td>What is trusted</td><td>This assembly only</td><td>Every assembly signed by Architecture &amp; Performance</td></tr>
-              <tr><td>With a new version</td><td>Run its script</td><td>Nothing to do, until the certificate is renewed</td></tr>
-              <tr><td>How</td><td>The script, or the trust script, as they are</td><td><code>@TrustPublisher = 1</code> at the top of the trust script</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <p>Keep the hash, unless you upgrade many servers with the backup or the package.</p>
+        <p>It starts programs, so it is an <code>UNSAFE</code> assembly: SQL Server loads it only if it is trusted. The script
+          does it: it trusts the hash of this exact assembly, and removes the one of the previous version.
+          <code>TRUSTWORTHY</code> is <b>not</b> needed, and is set back to <code>OFF</code> if a previous version left it
+          on. The assembly is also signed by Architecture &amp; Performance.</p>
 
         <h2 id="upgrade" class="next">Upgrade</h2>
-        <ul class="checks">
-          <li><b>Script</b>: run the new one. The database, the members of the roles, the grants, the certificate and the allowed directories are kept.</li>
-          <li><b>Backup</b>: <a href="#certificate">back up the certificate</a> first. Restore the new one with
-            <code>REPLACE</code>, then run the new trust script. The users, the role members, the certificate and the
-            allowed directories of the old database are replaced: <a href="https://github.com/arpe-io/FastWrappers-TSQL#move-or-restore">add
-            them again</a>.</li>
-          <li><b>Package</b>: run the new trust script, then deploy.</li>
-        </ul>
+        <p>Run the new script. The database, the members of the roles, the grants, the certificate and the allowed directories
+          are kept.</p>
         <div class="callout">
           <p><b>From 1.2:</b> double quotes in a value now reach the program as written. If your calls double them
             (<code>""dbo"".""orders""</code>), go back to <code>"dbo"."orders"</code>.</p>

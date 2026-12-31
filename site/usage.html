@@ -288,7 +288,7 @@ END CATCH</code></pre>
           <table>
             <thead><tr><th>What you see</th><th>What to do</th></tr></thead>
             <tbody>
-              <tr><td>Error 10327 or 10314: the assembly is not trusted</td><td>Run the <a href="install.html#trust">trust script</a> of the version installed</td></tr>
+              <tr><td>Error 10327 or 10314: the assembly is not trusted</td><td>Run the <a href="install.html#files">installation script</a> again</td></tr>
               <tr><td>The directory is not allowed, or a list of allowed directories is needed</td><td>Add the directory of the program to <a href="install.html#directories"><code>dbo.AllowedDirectories</code></a></td></tr>
               <tr><td>A value cannot be decrypted with the certificate</td><td>The certificate was created again: encrypt the password again. On another server: <a href="https://github.com/arpe-io/FastWrappers-TSQL#move-or-restore">open the master key</a></td></tr>
               <tr><td>Exit code 99 or 100</td><td>The license is missing, invalid or expired (100). Check that the service account can read it, or give <code>@license</code></td></tr>

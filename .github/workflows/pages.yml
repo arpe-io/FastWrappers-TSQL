@@ -1,7 +1,7 @@
 name: Pages
 
-# The GitHub Pages site: site/ (hand-written HTML and CSS, no build), with the files of the latest release in download/
-# and their version, size and SHA-256 in the pages (scripts/site-downloads.ps1). The files are not in the repository.
+# The GitHub Pages site: site/ (hand-written HTML and CSS, no build), with the installation script of the latest release in download/
+# and its version, size and SHA-256 in the pages (scripts/site-downloads.ps1). The script is not in the repository.
 # Runs when the site changes, and after the release of a tag (a release created with the workflow's token starts no
 # "release" event). Settings > Pages must be set to "GitHub Actions".
 on:
@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # The releases before 1.3 have no SHA256SUMS nor trust script: the site is not deployed with them
+  # The releases before 1.3 have no SHA256SUMS: the site is not deployed with them
   latest:
     if: >-
       github.event_name != 'workflow_run' ||
@@ -61,7 +61,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Assemble the site, with the files of the latest release
+      - name: Assemble the site, with the script of the latest release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
