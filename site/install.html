@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Install FastWrappers-TSQL</title>
+  <meta name="description" content="Install or upgrade FastWrappers-TSQL on SQL Server 2017 or later, trust its CLR assembly without TRUSTWORTHY, and give access to it.">
+  <link rel="icon" href="assets/arpe-logo.png">
+  <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap">
+      <a class="brand" href="./"><img class="logo" src="assets/arpe-logo.png" alt="" width="30" height="24">FastWrappers-TSQL</a>
+      <nav aria-label="Main">
+        <a href="./">Overview</a>
+        <a href="install.html" aria-current="page">Install</a>
+        <a href="usage.html">Use</a>
+        <a href="https://github.com/arpe-io/FastWrappers-TSQL">GitHub</a>
+        <a href="https://fasttransfer.arpe.io">FastTransfer</a>
+        <a href="https://fastbcp.arpe.io">FastBCP</a>
+        <a href="https://arpe.io">arpe.io</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section>
+      <div class="wrap">
+        <h1 class="page">Install and configure</h1>
+        <p class="intro">Two parts: the stored procedures, free, downloaded from this page; and FastTransfer or FastBCP,
+          on the SQL Server machine, with their license.</p>
+
+        <h2>1. Get FastTransfer or FastBCP</h2>
+        <p>Install them on the <b>SQL Server machine</b>, for example in <code>D:\FastTransfer</code> and
+          <code>D:\FastBCP</code>, with their license file next to the executable. One of the two is enough if you only
+          transfer or only export. Trial licenses:
+          <a href="https://arpe.io/get-trial?product=FastTransfer">FastTransfer</a>,
+          <a href="https://arpe.io/get-trial?product=FastBCP">FastBCP</a>.</p>
+        <ul class="checks">
+          <li>FastWrappers-TSQL @VERSION@ is validated with <b>FastTransfer @FASTTRANSFER@</b> and <b>FastBCP @FASTBCP@</b>.</li>
+          <li>The programs run under the <b>SQL Server service account</b> (such as <code>NT Service\MSSQLSERVER</code>): it
+            needs to read and execute them, read the license and the source files, and write to the export directories.</li>
+        </ul>
+
+        <h2 id="files" class="next">2. Install the procedures</h2>
+        <p>Take the <b>script</b>, unless you have a reason to prefer another file: it does everything in one run.</p>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>FastWrappers-TSQL @VERSION@</th><th>File</th><th>SQL Server</th><th>Size</th><th>SHA-256</th></tr></thead>
+            <tbody>
+              <tr><td><b>Script</b>: installs or upgrades</td><td><a href="download/FastWrappers-TSQL.sql" download>FastWrappers-TSQL.sql</a></td><td>2017+</td><td class="nowrap">@SQL_SIZE@</td><td class="sha"><code>@SQL_SHA256@</code></td></tr>
+              <tr><td><b>Backup</b> of the database</td><td><a href="download/FastWrappers-TSQL.bak" download>FastWrappers-TSQL.bak</a></td><td>2019+</td><td class="nowrap">@BAK_SIZE@</td><td class="sha"><code>@BAK_SHA256@</code></td></tr>
+              <tr><td><b>Data-tier package</b></td><td><a href="download/FastWrappers-TSQL.dacpac" download>FastWrappers-TSQL.dacpac</a></td><td>2017+</td><td class="nowrap">@DACPAC_SIZE@</td><td class="sha"><code>@DACPAC_SHA256@</code></td></tr>
+              <tr><td><b>Trust script</b>, for the backup and the package</td><td><a href="download/FastWrappers-TSQL.trust.sql" download>FastWrappers-TSQL.trust.sql</a></td><td>2017+</td><td class="nowrap">@TRUST_SIZE@</td><td class="sha"><code>@TRUST_SHA256@</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="note">To check a file: <code>Get-FileHash .\FastWrappers-TSQL.sql</code> in PowerShell gives its SHA-256
+          (in capitals). The values are also in <a href="download/SHA256SUMS">SHA256SUMS</a>. Previous versions are on
+          <a href="https://github.com/arpe-io/FastWrappers-TSQL/releases">GitHub</a>.</p>
+
+        <h3 id="script">With the script</h3>
+        <p>Run it as <code>sysadmin</code>, in SSMS or with <code>sqlcmd</code>:</p>
+<pre><code>sqlcmd -S YourServer -b -i FastWrappers-TSQL.sql</code></pre>
+        <p>It creates the <code>FastWrappers-TSQL</code> database, enables CLR, trusts the assembly by its hash, and creates
+          the procedures and the roles.</p>
+
+        <h3 id="backup">With the backup</h3>
+        <p>Restore it, then run the trust script:</p>
+<pre><code>RESTORE DATABASE [FastWrappers-TSQL]
+FROM DISK = 'C:\path\to\FastWrappers-TSQL.bak'
+WITH MOVE 'FastWrappers-TSQL' TO 'C:\path\to\FastWrappers-TSQL.mdf',
+     MOVE 'FastWrappers-TSQL_log' TO 'C:\path\to\FastWrappers-TSQL_log.ldf';</code></pre>
+<pre><code>sqlcmd -S YourServer -b -i FastWrappers-TSQL.trust.sql</code></pre>
+
+        <h3 id="dacpac">With the data-tier package</h3>
+        <p>Run the trust script <b>first</b>: without it, the deployment fails with error 10327.</p>
+<pre><code>sqlcmd -S YourServer -b -i FastWrappers-TSQL.trust.sql
+SqlPackage /Action:Publish /SourceFile:FastWrappers-TSQL.dacpac /TargetServerName:YourServer `
+  /TargetDatabaseName:FastWrappers-TSQL /TargetTrustServerCertificate:True /p:IncludeCompositeObjects=True</code></pre>
+
+        <h2 id="access" class="next">3. Give access</h2>
+        <p>In the <code>FastWrappers-TSQL</code> database, add the users to the role they need:</p>
+<pre><code>USE [FastWrappers-TSQL];
+CREATE USER [DOMAIN\etl_user] FOR LOGIN [DOMAIN\etl_user];
+ALTER ROLE [FastTransfer_Executor] ADD MEMBER [DOMAIN\etl_user];  -- transfers
+ALTER ROLE [FastBCP_Executor] ADD MEMBER [DOMAIN\etl_user];       -- exports</code></pre>
+        <p>After an installation with the backup or the package, also grant the encryption function:</p>
+<pre><code>GRANT EXECUTE ON dbo.EncryptString TO [FastTransfer_Executor];
+GRANT EXECUTE ON dbo.EncryptString TO [FastBCP_Executor];</code></pre>
+        <div class="callout">
+          <p><b>Give these roles to trusted users only.</b> Their members choose the directory of the program that runs
+            under the SQL Server service account. Give this account no more rights than it needs.</p>
+        </div>
+
+        <h2 id="check" class="next">4. Check</h2>
+<pre><code>SELECT clr_name FROM [FastWrappers-TSQL].sys.assemblies WHERE is_user_defined = 1;  -- version
+SELECT [FastWrappers-TSQL].dbo.EncryptString('test');                               -- the assembly runs</code></pre>
+        <p>Then try a <a href="usage.html">first transfer</a>.</p>
+      </div>
+    </section>
+
+    <section>
+      <div class="wrap">
+        <h2 id="trust">Why the assembly must be trusted</h2>
+        <p class="intro">It starts programs, so it is an <code>UNSAFE</code> assembly: SQL Server loads it only if it is
+          trusted. <code>TRUSTWORTHY</code> is <b>not</b> needed, and is set back to <code>OFF</code> if a previous version
+          left it on.</p>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th></th><th>By hash (default)</th><th>By publisher (optional)</th></tr></thead>
+            <tbody>
+              <tr><td>What is trusted</td><td>This assembly only</td><td>Every assembly signed by Architecture &amp; Performance</td></tr>
+              <tr><td>With a new version</td><td>Run its script</td><td>Nothing to do, until the certificate is renewed</td></tr>
+              <tr><td>How</td><td>The script, or the trust script, as they are</td><td><code>@TrustPublisher = 1</code> at the top of the trust script</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Keep the hash, unless you upgrade many servers with the backup or the package.</p>
+
+        <h2 id="upgrade" class="next">Upgrade</h2>
+        <ul class="checks">
+          <li><b>Script</b>: run the new one. The database, the members of the roles and the grants are kept.</li>
+          <li><b>Backup</b>: restore the new one with <code>REPLACE</code>, then run the new trust script. The users and the
+            role members of the old database are replaced: add them again.</li>
+          <li><b>Package</b>: run the new trust script, then deploy.</li>
+        </ul>
+        <div class="callout">
+          <p><b>From 1.2:</b> double quotes in a value now reach the program as written. If your calls double them
+            (<code>""dbo"".""orders""</code>), go back to <code>"dbo"."orders"</code>.</p>
+          <p>A query of 4000 characters or more is refused, instead of being cut without a word: put it in a file, with
+            <code>@fileInput</code> (<code>@inputFile</code> for FastBCP).</p>
+          <p>Other changes: <a href="https://github.com/arpe-io/FastWrappers-TSQL#upgrading">upgrade notes</a>.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <span>FastWrappers-TSQL · by <a href="https://arpe.io">Architecture &amp; Performance</a></span>
+      <nav aria-label="Footer">
+        <a href="https://github.com/arpe-io/FastWrappers-TSQL">GitHub</a>
+        <a href="https://fasttransfer-docs.arpe.io/latest/">FastTransfer docs</a>
+        <a href="https://fastbcp-docs.arpe.io/latest/">FastBCP docs</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FastWrappers-TSQL</title>
+  <meta name="description" content="Run FastTransfer and FastBCP from T-SQL: parallel transfers and exports as stored procedures, in your SQL Server Agent jobs and scripts.">
+  <meta property="og:title" content="FastWrappers-TSQL">
+  <meta property="og:description" content="Run FastTransfer and FastBCP from T-SQL: parallel transfers and exports as stored procedures.">
+  <link rel="icon" href="assets/arpe-logo.png">
+  <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap">
+      <a class="brand" href="./"><img class="logo" src="assets/arpe-logo.png" alt="" width="30" height="24">FastWrappers-TSQL</a>
+      <nav aria-label="Main">
+        <a href="./" aria-current="page">Overview</a>
+        <a href="install.html">Install</a>
+        <a href="usage.html">Use</a>
+        <a href="https://github.com/arpe-io/FastWrappers-TSQL">GitHub</a>
+        <a href="https://fasttransfer.arpe.io">FastTransfer</a>
+        <a href="https://fastbcp.arpe.io">FastBCP</a>
+        <a href="https://arpe.io">arpe.io</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="hero wrap">
+      <h1>Parallel data transfers, <span>from T-SQL</span></h1>
+      <p class="lead">
+        Two stored procedures that run FastTransfer and FastBCP from SQL Server: copy tables between databases, load
+        files and backups, export to Parquet or CSV. In a script, a procedure or a SQL Server Agent job.
+      </p>
+      <div class="actions">
+        <a class="btn primary" href="download/FastWrappers-TSQL.sql" download>Download FastWrappers-TSQL @VERSION@</a>
+        <a class="btn" href="install.html">Installation guide</a>
+      </div>
+      <p class="note download">
+        <code>FastWrappers-TSQL.sql</code> · @SQL_SIZE@ · one script to run, SQL Server 2017 or later
+        (<code>.bak</code> and <code>.dacpac</code>: <a href="install.html#files">Install</a>)<br>
+        SHA-256 <code class="hash">@SQL_SHA256@</code>
+      </p>
+      <div class="sample">
+<pre><code>EXEC dbo.xp_RunFastTransfer_secure
+     @fastTransferDir = 'D:\FastTransfer',
+     @sourceConnectionType = 'oraodp',  @sourceServer = 'oraserver:1521/ORCLPDB1',
+     @sourceUser = 'TPCH',              @sourcePasswordSecure = '{secret:file:ora_tpch}',
+     @sourceDatabase = 'ORCLPDB1',      @sourceSchema = 'TPCH',  @sourceTable = 'ORDERS',
+     @targetConnectionType = 'msbulk',  @targetServer = 'localhost',  @isTargetTrusted = 1,
+     @targetDatabase = 'dwh',           @targetSchema = 'dbo',   @targetTable = 'orders',
+     @loadMode = 'Create',  @method = 'Physical',  @degree = 12;</code></pre>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>targetTable</th><th>TotalRows</th><th>TotalColumns</th><th>TotalCells</th><th>TotalTimeMs</th><th>Status</th></tr></thead>
+            <tbody><tr><td>orders</td><td>15000000</td><td>9</td><td>135000000</td><td>27502</td><td>0</td></tr></tbody>
+          </table>
+        </div>
+        <p class="note">The shape of the result set. The figures are an example, not a benchmark.</p>
+      </div>
+    </div>
+
+    <section>
+      <div class="wrap">
+        <h2>Two procedures</h2>
+        <p class="intro">They take the options of the command line as parameters, run it on the SQL Server machine, and
+          return its metrics as a result set.</p>
+        <div class="cards">
+          <div class="card">
+            <h3>xp_RunFastTransfer_secure</h3>
+            <p>Copies a table or a query into a table: SQL Server, PostgreSQL, Oracle, MySQL, Teradata, Netezza,
+              SAP HANA, ClickHouse, Db2, Informix, DuckDB. Can create the target table.</p>
+            <span class="where"><a href="usage.html#transfer">Examples</a></span>
+          </div>
+          <div class="card">
+            <h3>xp_RunFastBCP_secure</h3>
+            <p>Exports a table or a query to Parquet, CSV, TSV, JSON, BSON or Excel files, on disk or in the cloud:
+              S3, Azure, Google Cloud Storage, OneLake.</p>
+            <span class="where"><a href="usage.html#export">Examples</a></span>
+          </div>
+          <div class="card">
+            <h3>Files and backups as sources</h3>
+            <p>CSV, JSON and Parquet files through DuckDB. Tables read straight from SQL Server backups, at a point in
+              time if needed, and from Oracle RMAN backup sets, without restoring them.</p>
+            <span class="where"><a href="usage.html#backup">Examples</a></span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="wrap split">
+        <div>
+          <h2>Made for jobs</h2>
+          <ul class="checks">
+            <li>A failure raises an <b>error</b>: the job step fails, <code>TRY...CATCH</code> sees it.</li>
+            <li>Rows, columns, cells and time in a <b>result set</b>, that <code>INSERT ... EXEC</code> can keep.</li>
+            <li><b>Cancel</b> the query, and the transfer stops too.</li>
+            <li>Parallel methods by physical location, partition, range, date or value.</li>
+          </ul>
+        </div>
+        <div>
+          <h2>Security</h2>
+          <ul class="checks">
+            <li>The assembly is <b>signed</b> by Architecture &amp; Performance.</li>
+            <li><code>TRUSTWORTHY</code> stays <b>OFF</b>, whatever the installation method.</li>
+            <li>Two <b>database roles</b> decide who can transfer and who can export.</li>
+            <li>Passwords as <b>secret references</b> (FastTransfer 1.2 or later), and never shown in the messages.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="wrap">
+        <h2>Powered by FastTransfer and FastBCP</h2>
+        <p class="intro">
+          FastWrappers-TSQL is free and its source is on <a href="https://github.com/arpe-io/FastWrappers-TSQL">GitHub</a>.
+          <a href="https://fasttransfer.arpe.io">FastTransfer</a> and <a href="https://fastbcp.arpe.io">FastBCP</a> are
+          commercial products of <a href="https://arpe.io">arpe.io</a>, licensed separately and not included.
+        </p>
+        <div class="actions" style="justify-content: flex-start">
+          <a class="btn primary" href="install.html">Install</a>
+          <a class="btn" href="https://arpe.io/get-trial?product=FastTransfer">Get a FastTransfer trial</a>
+          <a class="btn" href="https://arpe.io/get-trial?product=FastBCP">Get a FastBCP trial</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <span>FastWrappers-TSQL · by <a href="https://arpe.io">Architecture &amp; Performance</a></span>
+      <nav aria-label="Footer">
+        <a href="https://github.com/arpe-io/FastWrappers-TSQL">GitHub</a>
+        <a href="https://fasttransfer-docs.arpe.io/latest/">FastTransfer docs</a>
+        <a href="https://fastbcp-docs.arpe.io/latest/">FastBCP docs</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

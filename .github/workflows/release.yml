@@ -1,17 +1,33 @@
 name: Build and Release Packages
 
 # Every push and pull request builds and validates the packages (kept as workflow artifacts).
-# A version tag (v1.2.0 or 1.2.0) also publishes them in a GitHub release.
+# A version tag (v1.2.0) also signs the assembly (SSL.com eSigner) and publishes the packages in a GitHub release.
+# The signing secrets are in the environment "release": only the tags v* can use it, after an approval.
+# The actions are pinned by commit: they run in the job that receives these secrets.
+# A change of the documentation or of the site (pages.yml) alone runs nothing (GitHub does not apply paths-ignore to tags).
 on:
   push:
     branches:
       - master
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
-      - '[0-9]+.[0-9]+.[0-9]+'
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE.txt'
+      - '.gitignore'
+      - 'site/**'
+      - 'scripts/site-downloads.ps1'
+      - '.github/workflows/pages.yml'
   pull_request:
     branches:
       - master
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE.txt'
+      - '.gitignore'
+      - 'site/**'
+      - 'scripts/site-downloads.ps1'
+      - '.github/workflows/pages.yml'
 
 permissions:
   contents: read
@@ -19,16 +35,64 @@ permissions:
 jobs:
   build:
     runs-on: windows-2025
+    # No environment (empty name) except for a tag
+    environment: ${{ github.ref_type == 'tag' && 'release' || '' }}
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.ref_type == 'tag' && '0' || '1' }}
+          persist-credentials: false
+
+      - name: Check that the tag is on master
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          git merge-base --is-ancestor $env:GITHUB_SHA origin/master
+          if ($LASTEXITCODE -ne 0) { throw "$env:GITHUB_REF_NAME is not on master: only a merged commit is signed." }
 
       - name: Setup MSBuild
-        uses: microsoft/setup-msbuild@v3
+        uses: microsoft/setup-msbuild@30375c66a4eea26614e0d39710365f22f8b0af57 # v3.0.0
 
       - name: Build SQL Project
         run: msbuild FastWrappers_TSQL.sqlproj /p:Configuration=Release /p:Platform="Any CPU" /t:Build
+
+      - name: Prepare the assembly to sign
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force sign/in, sign/out | Out-Null
+          Copy-Item bin/Output/FastWrappers_TSQL.dll sign/in/
+
+      - name: Sign the assembly (SSL.com eSigner)
+        if: github.ref_type == 'tag'
+        uses: sslcom/esigner-codesign@cf5f6c1d38ad10f47e3ed9aca873f429b1a8d85b # v1.3.2
+        with:
+          command: batch_sign
+          username: ${{ secrets.SSL_ESIGNER_ES_USERNAME }}
+          password: ${{ secrets.SSL_ESIGNER_ES_PASSWORD }}
+          credential_id: ${{ secrets.SSL_ESIGNER_CREDENTIAL_ID }}
+          totp_secret: ${{ secrets.SSL_ESIGNER_TOTP }}
+          dir_path: ${{ github.workspace }}\sign\in
+          output_path: ${{ github.workspace }}\sign\out
+          malware_block: true
+          override: false
+          environment_name: PROD
+          clean_logs: true
+          jvm_max_memory: 1024M
+          signing_method: v1
+
+      # The signature changes the hash of the assembly: the packages must be made from the signed file
+      - name: Build the .dacpac with the signed assembly
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $signed = "$env:GITHUB_WORKSPACE\sign\out\FastWrappers_TSQL.dll"
+          if (-not (Test-Path $signed)) { throw 'The assembly was not signed.' }
+          msbuild FastWrappers_TSQL.sqlproj /p:Configuration=Release /p:Platform="Any CPU" /t:Rebuild "/p:SignedAssembly=$signed"
+          if ($LASTEXITCODE -ne 0) { throw "msbuild failed with exit code $LASTEXITCODE" }
+          if ((Get-FileHash $signed).Hash -ne (Get-FileHash bin/Output/FastWrappers_TSQL.dll).Hash) { throw 'The build does not hold the signed assembly.' }
 
       - name: Setup SQL Server 2019 (LocalDB)
         shell: powershell
@@ -54,6 +118,7 @@ jobs:
         shell: powershell
         env:
           RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          PUBLISHER: ${{ github.ref_type == 'tag' && 'Architecture & Performance' || '' }}
         run: >
           .github\scripts\Build-Packages.ps1
           -ServerInstance "(localdb)\FW2019"
@@ -61,15 +126,17 @@ jobs:
           -OutputDir release
           -Tag "$env:RELEASE_TAG"
           -MaxDatabaseVersion 904
+          -Publisher "$env:PUBLISHER"
 
       - name: Upload the packages
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: FastWrappers-TSQL-packages
           path: |
             release/FastWrappers-TSQL.dacpac
             release/FastWrappers-TSQL.bak
             release/FastWrappers-TSQL.sql
+            release/FastWrappers-TSQL.trust.sql
           if-no-files-found: error
 
   release:
@@ -81,13 +148,17 @@ jobs:
 
     steps:
       - name: Download the packages
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: FastWrappers-TSQL-packages
           path: release
 
+      - name: Write the SHA-256 of the files
+        working-directory: release
+        run: sha256sum FastWrappers-TSQL.* | tee SHA256SUMS
+
       - name: Create the GitHub release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           name: FastWrappers-TSQL ${{ github.ref_name }}
           fail_on_unmatched_files: true
@@ -100,10 +171,13 @@ jobs:
             | **FastWrappers-TSQL.sql** | Self-contained script: installs or upgrades, and can be replayed | 2017+ |
             | **FastWrappers-TSQL.bak** | Backup of the database, to restore | 2019+ |
             | **FastWrappers-TSQL.dacpac** | Data-tier package, to publish with SqlPackage or Visual Studio | 2017+ |
+            | **FastWrappers-TSQL.trust.sql** | Trusts the assembly, for the `.bak` and the `.dacpac` (`TRUSTWORTHY` stays OFF) | 2017+ |
 
-            The `.bak` and the `.dacpac` need a post-installation configuration.
-            See the [installation guide and the compatibility table](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/README.md#installation).
+            The assembly in the 3 packages is signed by Architecture & Performance (SSL.com).
+            See the [installation guide](https://arpe-io.github.io/FastWrappers-TSQL/install.html) and the [compatibility table](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/README.md#compatibility).
           files: |
             release/FastWrappers-TSQL.dacpac
             release/FastWrappers-TSQL.bak
             release/FastWrappers-TSQL.sql
+            release/FastWrappers-TSQL.trust.sql
+            release/SHA256SUMS

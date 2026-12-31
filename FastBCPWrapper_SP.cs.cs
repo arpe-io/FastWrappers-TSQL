@@ -3,7 +3,6 @@ using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.SqlTypes;
-using System.Diagnostics;
 using System.IO;
 using System.Text.RegularExpressions;
 
@@ -71,6 +70,10 @@ namespace FastWrapper
 			// -----------------------------
 			// 1) Extract and decrypt parameters
 			// -----------------------------
+			CliRunner.CheckNotTruncated(query, "query", "put the query in a file and use inputFile");
+			CliRunner.CheckNotTruncated(datadrivenquery, "datadrivenquery", "use a view or a table");
+			CliRunner.CheckNotTruncated(license, "license", "use the path or the URL of the license file");
+
 			string binDir = fastBcpDir.IsNull ? null : fastBcpDir.Value.Trim();
 
 			string connType = connectionType.IsNull ? null : connectionType.Value.Trim().ToLowerInvariant();
@@ -78,7 +81,7 @@ namespace FastWrapper
 			string connectStringEnc = sourceConnectStringEnc.IsNull ? null : sourceConnectStringEnc.Value.Trim();
 			string connectString = null;
 			if (!string.IsNullOrEmpty(connectStringEnc))
-				connectString = KeyProvider.AesDecrypt(connectStringEnc);
+				connectString = CliRunner.DecryptSecure(connectStringEnc, "sourceconnectStringSecure");
 
 			string dsnVal = sourcedsn.IsNull ? null : sourcedsn.Value.Trim();
 			string providerVal = sourceprovider.IsNull ? null : sourceprovider.Value.Trim();
@@ -88,7 +91,7 @@ namespace FastWrapper
 			string passwordEncVal = sourcepasswordEnc.IsNull ? null : sourcepasswordEnc.Value.Trim();
 			string passwordVal = null;
 			if (!string.IsNullOrEmpty(passwordEncVal))
-				passwordVal = KeyProvider.AesDecrypt(passwordEncVal);
+				passwordVal = CliRunner.DecryptSecure(passwordEncVal, "sourcepasswordSecure");
 
 			bool trustedVal = !trusted.IsNull && trusted.Value;
 
@@ -244,39 +247,38 @@ namespace FastWrapper
 			// -----------------------------
 			// Argument line building
 			// -----------------------------
-			string Q(string v) => $"\"{v}\"";
-			var args = new System.Text.StringBuilder();
+			var args = new ArgumentLine();
 
 			// connection type
 			if (!string.IsNullOrEmpty(connType))
-				args.Append(" --connectiontype ").Append(Q(connType));
+				args.Add("--connectiontype", connType);
 
 			// connectstring VS sourcedsn/sourceprovider/sourceserver/sourceuser/password/trusted/sourcedatabase
 			if (!string.IsNullOrEmpty(connectString))
 			{
-				args.Append(" --sourceconnectstring ").Append(Q(connectString));
+				args.AddSecret("--sourceconnectstring", connectString);
 			}
 			else
 			{
 				if (!string.IsNullOrEmpty(dsnVal))
-					args.Append(" --sourcedsn ").Append(Q(dsnVal));
+					args.Add("--sourcedsn", dsnVal);
 				if (!string.IsNullOrEmpty(providerVal))
-					args.Append(" --sourceprovider ").Append(Q(providerVal));
+					args.Add("--sourceprovider", providerVal);
 				if (!string.IsNullOrEmpty(serverVal))
-					args.Append(" --sourceserver ").Append(Q(serverVal));
+					args.Add("--sourceserver", serverVal);
 
 				if (trustedVal)
-					args.Append(" --sourcetrusted");
+					args.AddSwitch("--sourcetrusted");
 				else
 				{
 					if (!string.IsNullOrEmpty(userVal))
-						args.Append(" --sourceuser ").Append(Q(userVal));
+						args.Add("--sourceuser", userVal);
 					if (!string.IsNullOrEmpty(passwordVal))
-						args.Append(" --sourcepassword ").Append(Q(passwordVal));
+						args.AddSecret("--sourcepassword", passwordVal);
 				}
 
 				if (!string.IsNullOrEmpty(databaseVal))
-					args.Append(" --sourcedatabase ").Append(Q(databaseVal));
+					args.Add("--sourcedatabase", databaseVal);
 			}
 
 			// application intent (SQL Server & OLEDB only)
@@ -287,251 +289,197 @@ namespace FastWrapper
 				if (string.Equals(normalizedApplicationIntent, "ReadOnly", StringComparison.OrdinalIgnoreCase) ||
 				    string.Equals(normalizedApplicationIntent, "ReadWrite", StringComparison.OrdinalIgnoreCase))
 				{
-					args.Append(" --applicationintent ").Append(Q(normalizedApplicationIntent));
+					args.Add("--applicationintent", normalizedApplicationIntent);
 				}
 			}
 
 			// decimal separator
 			if (!string.IsNullOrEmpty(decSepVal))
-				args.Append(" --decimalseparator ").Append(Q(decSepVal));
+				args.Add("--decimalseparator", decSepVal);
 
 			// fileinput / query / schema-table
 			if (!string.IsNullOrEmpty(inputFileVal))
-				args.Append(" --fileinput ").Append(Q(inputFileVal));
+				args.Add("--fileinput", inputFileVal);
 			if (!string.IsNullOrEmpty(queryVal))
-				args.Append(" --query ").Append(Q(queryVal));
+				args.Add("--query", queryVal);
 			if (!string.IsNullOrEmpty(srcSchemaVal))
-				args.Append(" --sourceschema ").Append(Q(srcSchemaVal));
+				args.Add("--sourceschema", srcSchemaVal);
 			if (!string.IsNullOrEmpty(srcTableVal))
-				args.Append(" --sourcetable ").Append(Q(srcTableVal));
+				args.Add("--sourcetable", srcTableVal);
 
 			// Output
 			if (!string.IsNullOrEmpty(outFileVal))
-				args.Append(" --fileoutput ").Append(Q(outFileVal));
+				args.Add("--fileoutput", outFileVal);
 			if (!string.IsNullOrEmpty(outDirVal))
-				args.Append(" --directory ").Append(Q(outDirVal));
+				args.Add("--directory", outDirVal);
 			if (!string.IsNullOrEmpty(delimiterVal))
-				args.Append(" --delimiter ").Append(Q(delimiterVal));
-			if (quotesVal) args.Append(" --quotes true"); // le parser accepte ValueArgument<bool>
+				args.Add("--delimiter", delimiterVal);
+			if (quotesVal) args.Add("--quotes", "true"); // le parser accepte ValueArgument<bool>
 			if (!string.IsNullOrEmpty(datefmtVal))
-				args.Append(" --dateformat ").Append(Q(datefmtVal));
+				args.Add("--dateformat", datefmtVal);
 			if (!string.IsNullOrEmpty(encodingVal))
-				args.Append(" --encoding ").Append(Q(encodingVal));
+				args.Add("--encoding", encodingVal);
 
 			// parquet compression
 			if (!string.IsNullOrEmpty(parquetcompressionVal))
-				args.Append(" --parquetcompression ").Append(Q(parquetcompressionVal));
+				args.Add("--parquetcompression", parquetcompressionVal);
 
 			// Parallel options
 			if (degreeVal.HasValue)
-				args.Append(" --paralleldegree ").Append(degreeVal.Value);
+				args.Add("--paralleldegree", degreeVal.Value);
 			if (!string.IsNullOrEmpty(methodVal))
-				args.Append(" --parallelmethod ").Append(Q(methodVal));
+				args.Add("--parallelmethod", methodVal);
 			if (!string.IsNullOrEmpty(distKeyCol))
-				args.Append(" --distributekeycolumn ").Append(Q(distKeyCol));
+				args.Add("--distributekeycolumn", distKeyCol);
 			if (!string.IsNullOrEmpty(ddQuery))
-				args.Append(" --datadrivenquery ").Append(Q(ddQuery));
+				args.Add("--datadrivenquery", ddQuery);
 			// Merge
-			args.Append(" --merge ").Append(mergeVal ? "true" : "false");
+			args.Add("--merge", mergeVal ? "true" : "false");
 
 			// Divers
-			if (tsVal) args.Append(" --timestamped");
-			if (noheaderVal) args.Append(" --noheader");
+			if (tsVal) args.AddSwitch("--timestamped");
+			if (noheaderVal) args.AddSwitch("--noheader");
 			if (!string.IsNullOrEmpty(boolfmtVal))
-				args.Append(" --boolformat ").Append(Q(boolfmtVal));
+				args.Add("--boolformat", boolfmtVal);
 			if (!string.IsNullOrEmpty(runidVal))
-				args.Append(" --runid ").Append(Q(runidVal));
+				args.Add("--runid", runidVal);
 			if (!string.IsNullOrEmpty(traceparentVal))
-				args.Append(" --traceparent ").Append(Q(traceparentVal));
+				args.Add("--traceparent", traceparentVal);
 			if (!string.IsNullOrEmpty(settingsVal))
-				args.Append(" --settingsfile ").Append(Q(settingsVal));
+				args.Add("--settingsfile", settingsVal);
 			if (!string.IsNullOrEmpty(configVal))
-				args.Append(" --config ").Append(Q(configVal));
+				args.Add("--config", configVal);
 			if (!string.IsNullOrEmpty(cloudProfVal))
-				args.Append(" --cloudprofile ").Append(Q(cloudProfVal));
+				args.Add("--cloudprofile", cloudProfVal);
 			if (!string.IsNullOrEmpty(licenseVal))
-				args.Append(" --license ").Append(Q(licenseVal));
+				args.AddLicense(licenseVal);
 			if (!string.IsNullOrEmpty(loglevelVal))
-				args.Append(" --loglevel ").Append(Q(loglevelVal));
+				args.Add("--loglevel", loglevelVal);
 			if (nobannerVal)
-				args.Append(" --nobanner");
-
-			string argLine = args.ToString().Trim();
+				args.AddSwitch("--nobanner");
 
 			// Debug Display
-			// (password and connect string are masked)
+			// (password, connect string and license content are masked)
 			if (debugVal)
 			{
-				string argLine4Log = Regex.Replace(argLine, @"--sourcepassword\s+""[^""]*""", "--sourcepassword \"<hidden>\"");
-				argLine4Log = Regex.Replace(argLine4Log, @"--sourceconnectstring\s+""[^""]*""", "--sourceconnectstring \"<hidden>\"");
-				SqlContext.Pipe.Send($"FastWrappers-TSQL {WrapperVersions.Wrapper} (validated with FastBCP {WrapperVersions.FastBCP})\r\n");
-				SqlContext.Pipe.Send("FastBCP Command:\r\n" + exePath + " " + argLine4Log + "\r\n");
+				CliRunner.Send($"FastWrappers-TSQL {WrapperVersions.Wrapper} (validated with FastBCP {WrapperVersions.FastBCP})\r\n");
+				CliRunner.Send("FastBCP Command:\r\n" + exePath + " " + args.ToDisplay() + "\r\n");
 			}
 
 			// -----------------------------
 			// Execution
 			// -----------------------------
-			var psi = new ProcessStartInfo
-			{
-				FileName = exePath,
-				Arguments = argLine,
-				UseShellExecute = false,
-				RedirectStandardOutput = true,
-				RedirectStandardError = true,
-				CreateNoWindow = true
-			};
-
 			try
 			{
-				using (Process proc = Process.Start(psi))
+				CliResult result = CliRunner.Run(exePath, args);
+				int exitCode = result.ExitCode;
+				string stdout = CliRunner.Tail(result.StdOut, 3000);
+
+				if (debugVal)
+					CliRunner.Send(result.StdOut);
+
+				// Metrics logged at the end of the run
+				long totalRows = CliRunner.LastMetric(result.StdOut, @"Total data rows\s*:\s*(\d+)");
+				long totalColumns = CliRunner.LastMetric(result.StdOut, @"Total data columns\s*:\s*(\d+)");
+				long totalCells = CliRunner.LastMetric(result.StdOut, @"Total cells\s*:\s*(\d+)");
+				long totalTime = CliRunner.LastMetric(result.StdOut, @"Total time\s*:\s*Elapsed\s*=\s*(\d+)\s*ms");
+
+				// Send metrics to the SQL client as a table output added to the parameters (exepted the passwords and connect strings)
+				SqlDataRecord record = new SqlDataRecord(
+					new SqlMetaData("sourcedatabase", SqlDbType.NVarChar, 1000), // Col0
+					new SqlMetaData("source", SqlDbType.NVarChar, -1),          // Col1
+					new SqlMetaData("TotalRows", SqlDbType.BigInt),             // Col2
+					new SqlMetaData("TotalColumns", SqlDbType.Int),				// Col3
+					new SqlMetaData("TotalCells", SqlDbType.BigInt),			// Col4
+					new SqlMetaData("TotalTimeMs", SqlDbType.BigInt),			// Col5
+					new SqlMetaData("Status", SqlDbType.Int),					// Col6
+					new SqlMetaData("Directory", SqlDbType.NVarChar, -1),		// Col7
+					new SqlMetaData("Files", SqlDbType.NVarChar, -1),			// Col8
+					new SqlMetaData("StdOut", SqlDbType.NVarChar, -1),			// Col9
+					new SqlMetaData("StdErr", SqlDbType.NVarChar, -1)			// Col10
+				);
+
+				var errorMsg = string.Empty;
+				if (exitCode != 0)
 				{
+					errorMsg = $"FastBCP process failed with exit code {exitCode}. See stderr for details.";
+					errorMsg += Environment.NewLine + stdout;
+				}
 
+				string source = "";
+				// check if query is used then try if inputfile else sourcedatabase.schema.table
+				if (!string.IsNullOrEmpty(queryVal))
+				{
+					source = queryVal;
+				}
+				else if (!string.IsNullOrEmpty(inputFileVal))
+				{
+					source = inputFileVal;
+				}
+				else
+				{
+					source = $"{databaseVal}.{srcSchemaVal}.{srcTableVal}";
+				}
 
-					// Read output by 
-					string stdout = proc.StandardOutput.ReadToEnd();
-					string stderr = proc.StandardError.ReadToEnd();
+				// e.g. ".csv" → "\.csv" ; no output file (directory only) → any extension
+				string extension = string.IsNullOrEmpty(outFileVal) ? @"\.\w+" : Regex.Escape(Path.GetExtension(outFileVal));
+				string pattern = $@"into\s+(.+?{extension})\s";
 
-					proc.WaitForExit();
-					int exitCode = proc.ExitCode;
+				var matches = Regex.Matches(result.StdOut, pattern, RegexOptions.IgnoreCase);
+				//For files extract multiple files if any from stdout and comma separate them
 
-					if (debugVal)
+				List<string> files = new List<string>();
+
+				foreach (Match match in matches)
+				{
+					if (match.Success)
 					{
-						// Send the output back to the SQL client
-						if (!string.IsNullOrEmpty(stdout))
-						{
-							// Diviser la sortie en morceaux de 4000 caractères
-							int chunkSize = 4000;
-							for (int i = 0; i < stdout.Length; i += chunkSize)
-							{
-								string chunk = stdout.Substring(i, Math.Min(chunkSize, stdout.Length - i));
-								SqlContext.Pipe.Send(chunk);
-							}
-						}
+						files.Add(match.Groups[1].Value);
 					}
-					// Extract some metrics from the end of the stdout (last 3000 characters) and search for 
-					// Total rows : xxxx to get the number of rows processed
-					// Total columns : xxxx to get the number of columns processed
-					// Total cells : xxxx to get the number of cells processed
-					// Total time : Elapsed=xxxx ms to get the total time taken in milliseconds
-					// Target file(s) : need to get the list of target files created (if several files, comma separated)
+				}
 
-					// keep the full stdout to extract the list of files (may be long with a high degree)
-					string fullStdout = stdout;
-					if (stdout.Length > 3000)
-					{
-						stdout = stdout.Substring(stdout.Length - 3000);
-					}
+				// When merged, the chunk files are temporary : report the merged file instead
+				// e.g. Prepare to Merge temporary files into "C:\\temp\\out\\file.csv"
+				Match mergeMatch = Regex.Match(result.StdOut, @"Merge temporary files into\s+""([^""]+)""", RegexOptions.IgnoreCase);
+				if (mergeMatch.Success)
+				{
+					files.Clear();
+					files.Add(mergeMatch.Groups[1].Value.Replace(@"\\", @"\"));
+				}
+				string filestringlog = string.Join(", ", files);
 
-					// Extract metrics from stdout using regex
-					string totalRows = System.Text.RegularExpressions.Regex.Match(stdout, @"Total data rows\s*:\s*(\d+)").Groups[1].Value;
-					string totalColumns = System.Text.RegularExpressions.Regex.Match(stdout, @"Total data columns\s*:\s*(\d+)").Groups[1].Value;
-					string totalCells = System.Text.RegularExpressions.Regex.Match(stdout, @"Total cells\s*:\s*(\d+)").Groups[1].Value;
-					string totalTime = System.Text.RegularExpressions.Regex.Match(stdout, @"Total time : Elapsed=\s*(\d+)\s*ms").Groups[1].Value;
+				string logout = "";
 
+				if (debugVal)
+				{
+					logout = "\r\nFastBCP stdout:\r\n" + stdout;
+				}
 
 
-					// Send metrics to the SQL client as a table output added to the parameters (exepted the passwords and connect strings)
-					SqlDataRecord record = new SqlDataRecord(
-						new SqlMetaData("sourcedatabase", SqlDbType.NVarChar, 256), // Col0
-						new SqlMetaData("source", SqlDbType.NVarChar, -1),          // Col1
-						new SqlMetaData("TotalRows", SqlDbType.BigInt),             // Col2
-						new SqlMetaData("TotalColumns", SqlDbType.Int),				// Col3
-						new SqlMetaData("TotalCells", SqlDbType.BigInt),			// Col4
-						new SqlMetaData("TotalTimeMs", SqlDbType.BigInt),			// Col5
-						new SqlMetaData("Status", SqlDbType.Int),					// Col6
-						new SqlMetaData("Directory", SqlDbType.NVarChar, -1),		// Col7
-						new SqlMetaData("Files", SqlDbType.NVarChar, -1),			// Col8
-						new SqlMetaData("StdOut", SqlDbType.NVarChar, -1),			// Col9
-						new SqlMetaData("StdErr", SqlDbType.NVarChar, -1)			// Col10
-					);
+				record.SetString(0, databaseVal ?? string.Empty);
+				record.SetString(1, source ?? string.Empty);
+				record.SetInt64(2, totalRows);
+				record.SetInt32(3, (int)totalColumns);
+				record.SetInt64(4, totalCells);
+				record.SetInt64(5, totalTime);
+				record.SetInt32(6, exitCode); // Status: 0 for success, non-zero for error
+				record.SetString(7, outDirVal ?? string.Empty);
+				record.SetString(8, filestringlog ?? string.Empty);
+				record.SetString(9, logout ?? string.Empty);
+				record.SetString(10, errorMsg ?? string.Empty);
 
-					var errorMsg = string.Empty;
-					if (exitCode != 0)
-					{
-						errorMsg = $"FastBCP process failed with exit code {exitCode}. See stderr for details.";
-						errorMsg += Environment.NewLine + stdout;
-					}
+				SqlContext.Pipe.SendResultsStart(record);
+				SqlContext.Pipe.SendResultsRow(record);
+				SqlContext.Pipe.SendResultsEnd();
 
-					string source = "";
-					// check if query is used then try if inputfile else sourcedatabase.schema.table
-					if (!string.IsNullOrEmpty(queryVal))
-					{
-						source = queryVal;
-					}
-					else if (!string.IsNullOrEmpty(inputFileVal))
-					{
-						source = inputFileVal;
-					}
-					else
-					{
-						source = $"{databaseVal}.{srcSchemaVal}.{srcTableVal}";
-					}
+				if (!string.IsNullOrEmpty(result.StdErr))
+				{
+					CliRunner.Send("FastBCP stderr:\r\n" + result.StdErr);
+				}
 
-					// e.g. ".csv" → "\.csv" ; no output file (directory only) → any extension
-					string extension = string.IsNullOrEmpty(outFileVal) ? @"\.\w+" : Regex.Escape(Path.GetExtension(outFileVal));
-					string pattern = $@"into\s+(.+?{extension})\s";
-
-					var matches = Regex.Matches(fullStdout, pattern, RegexOptions.IgnoreCase);
-					//For files extract multiple files if any from stdout and comma separate them
-
-					List<string> files = new List<string>();
-
-					foreach (Match match in matches)
-					{
-						if (match.Success)
-						{
-							files.Add(match.Groups[1].Value);
-						}
-					}
-
-					// When merged, the chunk files are temporary : report the merged file instead
-					// e.g. Prepare to Merge temporary files into "C:\\temp\\out\\file.csv"
-					Match mergeMatch = Regex.Match(fullStdout, @"Merge temporary files into\s+""([^""]+)""", RegexOptions.IgnoreCase);
-					if (mergeMatch.Success)
-					{
-						files.Clear();
-						files.Add(mergeMatch.Groups[1].Value.Replace(@"\\", @"\"));
-					}
-					string filestringlog = string.Join(", ", files);
-
-					string logout = "";
-
-					if (debugVal)
-					{
-						logout = "\r\nFastBCP stdout:\r\n" + stdout;
-					}
-
-					
-
-
-					record.SetString(0, databaseVal ?? string.Empty);
-					record.SetString(1, source ?? string.Empty);
-					record.SetInt64(2, Int64.TryParse(totalRows, out Int64 rows) ? rows : 0);
-					record.SetInt32(3, int.TryParse(totalColumns, out int cols) ? cols : 0);
-					record.SetInt64(4, Int64.TryParse(totalCells, out Int64 cells) ? cells : 0);
-					record.SetInt64(5, Int64.TryParse(totalTime, out Int64 time) ? time : 0);
-					record.SetInt32(6, exitCode); // Status: 0 for success, non-zero for error
-					record.SetString(7, outDirVal ?? string.Empty);
-					record.SetString(8, filestringlog ?? string.Empty);
-					record.SetString(9, logout ?? string.Empty);
-					record.SetString(10, errorMsg ?? string.Empty);
-
-
-
-					SqlContext.Pipe.SendResultsStart(record);
-					SqlContext.Pipe.SendResultsRow(record);
-					SqlContext.Pipe.SendResultsEnd();
-
-
-					if (!string.IsNullOrEmpty(stderr))
-					{
-						SqlContext.Pipe.Send("FastBCP stderr:\r\n" + stderr);
-					}
-
-					if (exitCode != 0)
-					{
-						throw new Exception($"FastBCP process returned exit code {exitCode}.");
-					}
+				if (exitCode != 0)
+				{
+					throw new Exception($"FastBCP process returned exit code {exitCode}.");
 				}
 			}
 			catch (Exception ex)

@@ -1,6 +1,6 @@
 -- =====================================================================
--- FastWrappers-TSQL 1.2.0 - Complete Installation Script
--- (validated with FastTransfer 0.18.2 and FastBCP 1.6.7)
+-- FastWrappers-TSQL 1.3.0 - Complete Installation Script
+-- (validated with FastTransfer 1.3.0 and FastBCP 1.9.0)
 -- =====================================================================
 -- This script creates the FastWrappers-TSQL database with all
 -- required CLR assemblies, stored procedures, functions, and security roles.
@@ -114,7 +114,7 @@ END
 -- Add to trusted list
 EXEC sys.sp_add_trusted_assembly 
     @hash = @hash,
-    @description = N'FastWrappers_TSQL Assembly v1.2.0';
+    @description = N'FastWrappers_TSQL Assembly v1.3.0';
 GO
 
 -- Now load the assembly (it's already trusted)
@@ -124,6 +124,14 @@ WITH PERMISSION_SET = UNSAFE;
 GO
 
 PRINT 'Assembly loaded and added to trusted list.';
+GO
+
+-- TRUSTWORTHY is not needed: turn it off when a previous installation (dacpac) left it on
+IF EXISTS (SELECT * FROM sys.databases WHERE database_id = DB_ID() AND is_trustworthy_on = 1)
+BEGIN
+    ALTER DATABASE CURRENT SET TRUSTWORTHY OFF;
+    PRINT 'TRUSTWORTHY set to OFF.';
+END
 GO
 
 -- =====================================================================
@@ -166,7 +174,7 @@ CREATE PROCEDURE [dbo].[xp_RunFastTransfer_secure]
 	@sourceProvider [nvarchar](1000) = NULL,
 	@isSourceTrusted [bit] = 0,
 	@sourceUser [nvarchar](1000) = NULL,
-	@sourcePasswordSecure [nvarchar](255) = NULL,
+	@sourcePasswordSecure [nvarchar](4000) = NULL,
 	@sourceDatabase [nvarchar](1000) = NULL,
 	@fileInput [nvarchar](4000) = NULL,
 	@query [nvarchar](4000) = NULL,
@@ -177,7 +185,7 @@ CREATE PROCEDURE [dbo].[xp_RunFastTransfer_secure]
 	@targetServer [nvarchar](255) = NULL,
 	@isTargetTrusted [bit] = 0,
 	@targetUser [nvarchar](1000) = NULL,
-	@targetPasswordSecure [nvarchar](255) = NULL,
+	@targetPasswordSecure [nvarchar](4000) = NULL,
 	@targetDatabase [nvarchar](255) = NULL,
 	@targetSchema [nvarchar](255),
 	@targetTable [nvarchar](255),
@@ -185,7 +193,7 @@ CREATE PROCEDURE [dbo].[xp_RunFastTransfer_secure]
 	@batchSize [int] = 1048576,
 	@useWorkTables [bit] = 0,
 	@method [nvarchar](50) = N'None',
-	@distributeKeyColumn [nvarchar](255) = NULL,
+	@distributeKeyColumn [nvarchar](1000) = NULL,
 	@dataDrivenQuery [nvarchar](4000) = NULL,
 	@degree [int] = 4,
 	@mapmethod [nvarchar](50) = N'Position',
@@ -194,7 +202,8 @@ CREATE PROCEDURE [dbo].[xp_RunFastTransfer_secure]
 	@debug [bit] = 0,
 	@noBanner [bit] = 0,
 	@license [nvarchar](4000) = NULL,
-	@loglevel [nvarchar](50) = N'information'
+	@loglevel [nvarchar](50) = N'information',
+	@inferDataType [nvarchar](20) = NULL
 WITH EXECUTE AS CALLER
 AS EXTERNAL NAME [FastWrappers_TSQL].[FastWrapper.FastTransferCLR].[RunFastTransfer_Secure];
 GO
@@ -220,7 +229,7 @@ CREATE PROCEDURE [dbo].[xp_RunFastBCP_secure]
 	@sourceprovider [nvarchar](1000) = NULL,
 	@sourceserver [nvarchar](255) = NULL,
 	@sourceuser [nvarchar](1000) = NULL,
-	@sourcepasswordSecure [nvarchar](255) = NULL,
+	@sourcepasswordSecure [nvarchar](4000) = NULL,
 	@isTrusted [bit] = 0,
 	@sourcedatabase [nvarchar](1000) = NULL,
 	@applicationintent [nvarchar](20) = N'ReadOnly',

@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Use FastWrappers-TSQL</title>
+  <meta name="description" content="Examples of transfers, imports, backups and exports from T-SQL with FastWrappers-TSQL: passwords, parallelism, results, errors.">
+  <link rel="icon" href="assets/arpe-logo.png">
+  <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap">
+      <a class="brand" href="./"><img class="logo" src="assets/arpe-logo.png" alt="" width="30" height="24">FastWrappers-TSQL</a>
+      <nav aria-label="Main">
+        <a href="./">Overview</a>
+        <a href="install.html">Install</a>
+        <a href="usage.html" aria-current="page">Use</a>
+        <a href="https://github.com/arpe-io/FastWrappers-TSQL">GitHub</a>
+        <a href="https://fasttransfer.arpe.io">FastTransfer</a>
+        <a href="https://fastbcp.arpe.io">FastBCP</a>
+        <a href="https://arpe.io">arpe.io</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section>
+      <div class="wrap">
+        <h1 class="page">Use the procedures</h1>
+        <p class="intro">Examples to start from. Every parameter is described in the
+          <a href="https://github.com/arpe-io/FastWrappers-TSQL#available-stored-procedures">reference on GitHub</a>, and the options themselves in the
+          documentation of <a href="https://fasttransfer-docs.arpe.io/latest/">FastTransfer</a> and
+          <a href="https://fastbcp-docs.arpe.io/latest/">FastBCP</a>.</p>
+        <ul class="toc">
+          <li><a href="#transfer">Copy a table</a></li>
+          <li><a href="#passwords">Passwords</a></li>
+          <li><a href="#parallel">Parallelism</a></li>
+          <li><a href="#files">Import files</a></li>
+          <li><a href="#backup">Read a backup</a></li>
+          <li><a href="#export">Export</a></li>
+          <li><a href="#results">Results and errors</a></li>
+          <li><a href="#problems">Problems</a></li>
+        </ul>
+
+        <h2 id="transfer" class="next">Copy a table</h2>
+        <p>Between two SQL Server instances, with the account of the service, in 8 streams:</p>
+<pre><code>EXEC dbo.xp_RunFastTransfer_secure
+     @fastTransferDir = 'D:\FastTransfer',
+     @sourceConnectionType = 'mssql',
+     @sourceServer = 'SRV1',
+     @isSourceTrusted = 1,
+     @sourceDatabase = 'sales',
+     @sourceSchema = 'dbo',
+     @sourceTable = 'orders',
+     @targetConnectionType = 'msbulk',
+     @targetServer = 'SRV2\DWH',
+     @isTargetTrusted = 1,
+     @targetDatabase = 'staging',
+     @targetSchema = 'dbo',
+     @targetTable = 'orders',
+     @loadMode = 'Truncate',
+     @method = 'RangeId',
+     @distributeKeyColumn = 'order_id',
+     @degree = 8;</code></pre>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th><code>@loadMode</code></th><th>The target table</th></tr></thead>
+            <tbody>
+              <tr><td><code>Append</code></td><td>Must exist; the rows are added</td></tr>
+              <tr><td><code>Truncate</code></td><td>Must exist; it is <b>emptied</b> first</td></tr>
+              <tr><td><code>Create</code></td><td>Created from the source if missing; <b>emptied</b> if it exists</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>To copy a query, replace the source schema and table with <code>@query</code> (less than 4000 characters) or
+          <code>@fileInput</code>. Columns are mapped by position, or by name with <code>@mapmethod = 'Name'</code>.</p>
+
+        <h2 id="passwords" class="next">Passwords</h2>
+        <div class="split">
+          <div class="card">
+            <h3>Secret reference (recommended)</h3>
+            <p>With FastTransfer 1.2 or later. The password is neither in the T-SQL code nor on the command line:
+              FastTransfer reads it from the Windows Credential Manager, KeePass, a file or an environment variable.</p>
+          </div>
+          <div class="card">
+            <h3>Encrypted value</h3>
+            <p>For FastBCP, or for a whole connection string: <code>dbo.EncryptString</code>. The key of the released
+              assembly is <b>public</b>, so this hides a password, it does not protect it.</p>
+          </div>
+        </div>
+<pre><code>     @sourceUser = 'etl_reader',
+     @sourcePasswordSecure = '{secret:file:erp_reader}',
+
+-- or
+DECLARE @pwd nvarchar(4000) = dbo.EncryptString('YourPassword');
+...  @sourcePasswordSecure = @pwd,</code></pre>
+        <p>The secret is read by the SQL Server service account. How to store one:
+          <a href="https://fasttransfer-docs.arpe.io/latest/documentation/cli/secrets">secret references</a>.</p>
+
+        <h2 id="parallel" class="next">Parallelism</h2>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th><code>@method</code></th><th>For</th><th><code>@distributeKeyColumn</code></th></tr></thead>
+            <tbody>
+              <tr><td><code>None</code></td><td>Small tables (default)</td><td></td></tr>
+              <tr><td><code>Physical</code></td><td>PostgreSQL, Oracle, Netezza, backups; SQL Server tables nobody writes to</td><td></td></tr>
+              <tr><td><code>DBPartition</code></td><td>Partitioned tables</td><td></td></tr>
+              <tr><td><code>RangeId</code></td><td>A numeric key without gaps</td><td>The key</td></tr>
+              <tr><td><code>Ntile</code></td><td>Any key that can be sorted</td><td>The key</td></tr>
+              <tr><td><code>Timepartition</code></td><td>A date column</td><td><code>(order_date,year,month)</code></td></tr>
+              <tr><td><code>DataDriven</code></td><td>A column with few values</td><td>The column</td></tr>
+              <tr><td><code>Random</code></td><td>A numeric key, when nothing else fits</td><td>The key</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p><code>@degree</code> is the number of streams: <code>0</code> for all the cores, <code>-2</code> for half of them.</p>
+
+        <h2 id="files" class="next">Import files</h2>
+        <p>DuckDB reads CSV, JSON and Parquet files. <code>@inferDataType = 'best'</code> chooses the column types from the data:</p>
+<pre><code>EXEC dbo.xp_RunFastTransfer_secure
+     @fastTransferDir = 'D:\FastTransfer',
+     @sourceConnectionType = 'duckdbstream',
+     @sourceServer = ':memory:',
+     @query = 'SELECT * FROM read_csv(''D:\data\orders_*.csv'')',
+     @targetConnectionType = 'msbulk',
+     @targetServer = 'localhost',
+     @isTargetTrusted = 1,
+     @targetDatabase = 'staging',
+     @targetSchema = 'dbo',
+     @targetTable = 'orders',
+     @loadMode = 'Create',
+     @inferDataType = 'best';</code></pre>
+
+        <h2 id="backup" class="next">Read a table from a backup</h2>
+        <p>Without restoring it, here as it was at 10:15. The target must be an <code>adbc_*</code> type, and the license
+          must hold the ADBC driver block:</p>
+<pre><code>EXEC dbo.xp_RunFastTransfer_secure
+     @fastTransferDir = 'D:\FastTransfer',
+     @sourceConnectionType = 'backup_mssql',
+     @sourceServer = 'D:\Backups\MSSQL',                 -- directory
+     @sourceDatabase = 'erp_full.bak;erp_log_*.trn',      -- files
+     @query = 'SELECT * FROM dbo.orders ASOF(ts:2026-12-07T10:15:00)',
+     @targetConnectionType = 'adbc_mssql',
+     @targetServer = 'localhost',
+     @isTargetTrusted = 1,
+     @targetDatabase = 'staging',
+     @targetSchema = 'dbo',
+     @targetTable = 'orders_20261207',
+     @loadMode = 'Create',
+     @method = 'Physical',
+     @degree = 8;</code></pre>
+
+        <h2 id="export" class="next">Export to files</h2>
+        <p>The extension of <code>@outputFile</code> sets the format. With a parallel method, one file per stream, or a
+          single one with <code>@mergeDistributedFile = 1</code>:</p>
+<pre><code>EXEC dbo.xp_RunFastBCP_secure
+     @fastBCPDir = 'D:\FastBCP',
+     @connectionType = 'mssql',
+     @sourceserver = 'localhost',
+     @isTrusted = 1,
+     @sourcedatabase = 'sales',
+     @sourceschema = 'dbo',
+     @sourcetable = 'orders',
+     @outputFile = 'orders.parquet',
+     @outputDirectory = 'D:\export\{sourcedatabase}',
+     @method = 'Ntile',
+     @distributeKeyColumn = 'order_id',
+     @degree = 8;</code></pre>
+        <p>For CSV, also see <code>@delimiter</code>, <code>@usequotes</code>, <code>@decimalSeparator</code>,
+          <code>@dateformat</code> and <code>@encoding</code>. For a cloud directory, <code>@cloudprofile</code>.</p>
+
+        <h2 id="results" class="next">Results and errors</h2>
+        <p>Each call returns one row: <code>TotalRows</code>, <code>TotalColumns</code>, <code>TotalCells</code>,
+          <code>TotalTimeMs</code>, <code>Status</code> (the exit code, 0 for a success) and <code>StdErr</code>. FastBCP adds the
+          directory and the files. When <code>Status</code> is not 0, an error follows the row:</p>
+<pre><code>BEGIN TRY
+    EXEC dbo.xp_RunFastTransfer_secure ... ;
+END TRY
+BEGIN CATCH
+    PRINT ERROR_MESSAGE();
+    THROW;                    -- the job step fails
+END CATCH</code></pre>
+        <p>With <code>@debug = 1</code>, the Messages tab shows the command line, passwords hidden, and the whole log.</p>
+
+        <h2 id="problems" class="next">Problems</h2>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>What you see</th><th>What to do</th></tr></thead>
+            <tbody>
+              <tr><td>Error 10327 or 10314: the assembly is not trusted</td><td>Run the <a href="install.html#trust">trust script</a> of the version installed</td></tr>
+              <tr><td>Exit code 99 or 100</td><td>The license is missing, invalid or expired (100). Check that the service account can read it, or give <code>@license</code></td></tr>
+              <tr><td>Login failed with a trusted connection</td><td>It is made with the SQL Server service account: give it access, or use a login</td></tr>
+              <tr><td>Access denied on a file or a directory</td><td>Same account: give it the permission, on network shares too</td></tr>
+              <tr><td>Exit code 2 with <code>@settingsFile</code></td><td>Set <code>Serilog:Properties:LogDirectory</code> to a directory the service account can write to</td></tr>
+              <tr><td>The metrics are 0 after a success</td><td>They are read from the log: do not use <code>@loglevel = 'error'</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Anything else: run it again with <code>@debug = 1</code>, and <a href="https://github.com/arpe-io/FastWrappers-TSQL/issues">open an issue</a> with the log.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <span>FastWrappers-TSQL · by <a href="https://arpe.io">Architecture &amp; Performance</a></span>
+      <nav aria-label="Footer">
+        <a href="https://github.com/arpe-io/FastWrappers-TSQL">GitHub</a>
+        <a href="https://fasttransfer-docs.arpe.io/latest/">FastTransfer docs</a>
+        <a href="https://fastbcp-docs.arpe.io/latest/">FastBCP docs</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,5 +1,5 @@
 ﻿/*
-Wrapper for FastTransfer (FastWrappers-TSQL 1.2.0, validated with FastTransfer 0.18.2)
+Wrapper for FastTransfer (FastWrappers-TSQL 1.3.0, validated with FastTransfer 1.3.0)
 
 Sample usage
 -- use SELECT [dbo].[EncryptString]('<YourPassWordToEncrypt>') to get the encrypted password
@@ -40,7 +40,7 @@ CREATE PROCEDURE [dbo].[xp_RunFastTransfer_secure]
 	@sourceProvider [nvarchar](1000) = NULL,
 	@isSourceTrusted [bit] = 0,
 	@sourceUser [nvarchar](1000) = NULL,
-	@sourcePasswordSecure [nvarchar](255) = NULL,
+	@sourcePasswordSecure [nvarchar](4000) = NULL,
 	@sourceDatabase [nvarchar](1000) = NULL,
 	@fileInput [nvarchar](4000) = NULL,
 	@query [nvarchar](4000) = NULL,
@@ -51,7 +51,7 @@ CREATE PROCEDURE [dbo].[xp_RunFastTransfer_secure]
 	@targetServer [nvarchar](255) = NULL,
 	@isTargetTrusted [bit] = 0,
 	@targetUser [nvarchar](1000) = NULL,
-	@targetPasswordSecure [nvarchar](255) = NULL,
+	@targetPasswordSecure [nvarchar](4000) = NULL,
 	@targetDatabase [nvarchar](255) = NULL,
 	@targetSchema [nvarchar](255),
 	@targetTable [nvarchar](255),
@@ -59,7 +59,7 @@ CREATE PROCEDURE [dbo].[xp_RunFastTransfer_secure]
 	@batchSize [int] = 1048576,
 	@useWorkTables [bit] = 0,
 	@method [nvarchar](50) = 'None',
-	@distributeKeyColumn [nvarchar](255) = NULL,
+	@distributeKeyColumn [nvarchar](1000) = NULL,
 	@dataDrivenQuery [nvarchar](4000) = NULL,
 	@degree [int] = 4,
 	@mapmethod [nvarchar](50) = 'Position',
@@ -67,8 +67,9 @@ CREATE PROCEDURE [dbo].[xp_RunFastTransfer_secure]
 	@settingsFile [nvarchar](4000) = NULL,
 	@debug [bit] = 0,
 	@noBanner [bit] = 0,
-	@license nvarchar(4000) = NULL,
-	@loglevel nvarchar(50) = 'information'
+	@license [nvarchar](4000) = NULL,
+	@loglevel nvarchar(50) = 'information',
+	@inferDataType [nvarchar](20) = NULL
 WITH EXECUTE AS CALLER
 AS
 EXTERNAL NAME [FastWrappers_TSQL].[FastWrapper.FastTransferCLR].[RunFastTransfer_Secure]
