@@ -110,7 +110,6 @@ td.sha { min-width: 300px; }
 .sample { text-align: left; max-width: 860px; margin: 40px auto 0; }
 .sample pre { background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); margin: 0 0 14px; }
 .sample table { font-size: 14px; }
-pre.oneline { white-space: pre-wrap; }
 pre + p, .table-scroll + p { margin-top: 16px; }
 h1.page { font-size: clamp(30px, 4vw, 40px); margin: 0 0 12px; }
 h2.next { margin-top: 44px; }
