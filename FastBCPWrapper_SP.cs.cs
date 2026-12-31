@@ -243,11 +243,13 @@ namespace FastWrapper
 					exePath += Path.DirectorySeparatorChar;
 				exePath += "FastBCP.exe";
 			}
+			exePath = AllowedDirectories.Check(exePath, ServerKey.IsEncrypted(connectStringEnc) || ServerKey.IsEncrypted(passwordEncVal));
 
 			// -----------------------------
 			// Argument line building
 			// -----------------------------
-			var args = new ArgumentLine();
+			// Secret references: FastBCP >= 1.8.1
+			var args = new ArgumentLine(CliRunner.IsAtLeast(exePath, new Version(1, 8, 1)));
 
 			// connection type
 			if (!string.IsNullOrEmpty(connType))
@@ -274,7 +276,7 @@ namespace FastWrapper
 					if (!string.IsNullOrEmpty(userVal))
 						args.Add("--sourceuser", userVal);
 					if (!string.IsNullOrEmpty(passwordVal))
-						args.AddSecret("--sourcepassword", passwordVal);
+						args.AddPassword("--sourcepassword", passwordVal);
 				}
 
 				if (!string.IsNullOrEmpty(databaseVal))

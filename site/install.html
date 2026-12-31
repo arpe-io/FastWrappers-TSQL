@@ -62,7 +62,9 @@
           <a href="https://github.com/arpe-io/FastWrappers-TSQL/releases">GitHub</a>.</p>
 
         <h3 id="script">With the script</h3>
-        <p>Run it as <code>sysadmin</code>, in SSMS or with <code>sqlcmd</code>:</p>
+        <p>To encrypt your passwords with a certificate of your server, first replace <code>&lt;CHANGE_ME&gt;</code> at the
+          top of the script with a strong password (<a href="#certificate">more</a>). Then run it as <code>sysadmin</code>,
+          in SSMS or with <code>sqlcmd</code>:</p>
 <pre><code>sqlcmd -S YourServer -b -i @SQL_FILE@</code></pre>
         <p>It creates the <code>FastWrappers-TSQL</code> database, enables CLR, trusts the assembly by its hash, and creates
           the procedures and the roles.</p>
@@ -91,11 +93,34 @@ ALTER ROLE [FastBCP_Executor] ADD MEMBER [DOMAIN\etl_user];       -- exports</co
 <pre><code>GRANT EXECUTE ON dbo.EncryptString TO [FastTransfer_Executor];
 GRANT EXECUTE ON dbo.EncryptString TO [FastBCP_Executor];</code></pre>
         <div class="callout">
-          <p><b>Give these roles to trusted users only.</b> Their members choose the directory of the program that runs
-            under the SQL Server service account. Give this account no more rights than it needs.</p>
+          <p><b>Give these roles to trusted users only.</b> Their members choose the servers, the files and, unless you
+            <a href="#directories">list the allowed ones</a>, the directory of the program that runs under the SQL Server
+            service account. Give this account no more rights than it needs.</p>
         </div>
 
-        <h2 id="check" class="next">4. Check</h2>
+        <h2 id="certificate" class="next">4. Protect the passwords</h2>
+        <p>A certificate of the <code>FastWrappers-TSQL</code> database encrypts them. The script creates it if you set the
+          password at its top. An existing certificate is kept, unless you set <code>@RebuildCertificate = 1</code>: the
+          passwords it encrypted must then be encrypted again. With the backup or the package, or later:</p>
+<pre><code>EXEC dbo.CreateEncryptionCertificate
+     @MasterKeyPassword = N'a strong password';</code></pre>
+        <p>Keep this password: it is needed to move the database to another server. Then <b>back up the certificate</b>:
+          without it, the encrypted passwords are lost.</p>
+<pre><code>BACKUP CERTIFICATE FastWrappersCert
+TO FILE = 'D:\Safe\FastWrappersCert.cer'
+WITH PRIVATE KEY (
+     FILE = 'D:\Safe\FastWrappersCert.pvk',
+     ENCRYPTION BY PASSWORD = 'another strong password');</code></pre>
+        <h3 id="directories">Allow the directories of the programs</h3>
+        <p>The program receives the password, so a value encrypted with the certificate is refused until you say where the
+          programs are. The list then applies to every call, subdirectories included:</p>
+<pre><code>INSERT dbo.AllowedDirectories (DirectoryPath)
+VALUES (N'D:\FastTransfer'),
+       (N'D:\FastBCP');</code></pre>
+        <p>The service account must not be able to write to these directories.
+          <a href="usage.html#passwords">How to encrypt a password</a>.</p>
+
+        <h2 id="check" class="next">5. Check</h2>
 <pre><code>SELECT clr_name FROM [FastWrappers-TSQL].sys.assemblies WHERE is_user_defined = 1;  -- version
 SELECT [FastWrappers-TSQL].dbo.EncryptString('test');                               -- the assembly runs</code></pre>
         <p>Then try a <a href="usage.html">first transfer</a>.</p>
@@ -122,9 +147,11 @@ SELECT [FastWrappers-TSQL].dbo.EncryptString('test');                           
 
         <h2 id="upgrade" class="next">Upgrade</h2>
         <ul class="checks">
-          <li><b>Script</b>: run the new one. The database, the members of the roles and the grants are kept.</li>
-          <li><b>Backup</b>: restore the new one with <code>REPLACE</code>, then run the new trust script. The users and the
-            role members of the old database are replaced: add them again.</li>
+          <li><b>Script</b>: run the new one. The database, the members of the roles, the grants, the certificate and the allowed directories are kept.</li>
+          <li><b>Backup</b>: <a href="#certificate">back up the certificate</a> first. Restore the new one with
+            <code>REPLACE</code>, then run the new trust script. The users, the role members, the certificate and the
+            allowed directories of the old database are replaced: <a href="https://github.com/arpe-io/FastWrappers-TSQL#move-or-restore">add
+            them again</a>.</li>
           <li><b>Package</b>: run the new trust script, then deploy.</li>
         </ul>
         <div class="callout">

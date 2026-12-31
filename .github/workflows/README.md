@@ -47,6 +47,8 @@ The logic is in [Build-Packages.ps1](../scripts/Build-Packages.ps1). Any failed 
 - the `.dacpac` deploys after the trust script, and the deployed assembly is the built one
 - the `.bak` has a database version compatible with SQL Server 2019 (904)
 - the `.sql` upgrades a `.bak` / `.dacpac` installation, can be replayed (members of the roles and grants are kept), and installs on a server without the database
+- the `.sql` and the `.dacpac` create the same objects
+- the certificate of the passwords: created only when the password is changed, kept by the next runs, created again with `@RebuildCertificate = 1`; the password reaches the program (a fake one) in a variable of its process, and only from an allowed directory
 - the `.bak` can be restored, with the logical file names given in the README
 - the assembly of a restored `.bak` is refused before the trust script, and runs after it (with the hash, then with the publisher certificate alone when the assembly is signed)
 - `TRUSTWORTHY` is `OFF` and the CLR function `dbo.EncryptString` runs after each of these installations

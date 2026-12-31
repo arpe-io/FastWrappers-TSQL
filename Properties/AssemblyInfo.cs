@@ -27,7 +27,7 @@ namespace FastWrapper
 	// Single source of the versions used by the assembly and by the wrappers.
 	internal static class WrapperVersions
 	{
-		public const string Wrapper = "1.3.0.0";
+		public const string Wrapper = "1.4.0.0";
 
 		// Versions of the binaries the wrappers were validated with
 		public const string FastTransfer = "1.3.0";

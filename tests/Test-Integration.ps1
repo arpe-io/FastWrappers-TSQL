@@ -6,6 +6,9 @@
     Runs on an instance where FastWrappers-TSQL is installed. The rows are compared between the source and
     the target, not only counted. The script creates its own databases (FWIT_*), login (FWIT_login), users
     and work directory, and removes them at the end. It stops if one of them already exists.
+    In the FastWrappers-TSQL database, it also creates FWIT_cert and FWIT_key (with a master key if there is
+    none), and adds the directories of the tests to dbo.AllowedDirectories: during the tests, the other calls
+    must use a directory of this list. All this is removed at the end, and what existed before is kept.
 
     Needs: sysadmin on the instance, SQL Server authentication enabled, TCP enabled (adbc_mssql), and a
     license with the ADBC driver block for the adbc_* and backup_* cases.
@@ -52,6 +55,10 @@ function Invoke-Sql([string]$Sql, [string]$Database = 'master') {
 if (Test-Path $WorkDir) { throw "$WorkDir already exists" }
 $existing = Invoke-Sql "SELECT (SELECT COUNT(*) FROM sys.databases WHERE name LIKE 'FWIT[_]%') + (SELECT COUNT(*) FROM sys.server_principals WHERE name = 'FWIT_login')"
 if ($existing -ne 0) { throw "FWIT_* databases or login already exist on $ServerInstance" }
+$existing = Invoke-Sql "SELECT (SELECT COUNT(*) FROM sys.certificates WHERE name = 'FWIT_cert') + (SELECT COUNT(*) FROM sys.asymmetric_keys WHERE name = 'FWIT_key')" 'FastWrappers-TSQL'
+if ($existing -ne 0) { throw "FWIT_cert or FWIT_key already exist in FastWrappers-TSQL" }
+$hadMasterKey = (Invoke-Sql "SELECT COUNT(*) FROM sys.symmetric_keys WHERE name = '##MS_DatabaseMasterKey##'" 'FastWrappers-TSQL') -ne 0
+$addedDirectories = @()
 
 $service = Invoke-Sql "SELECT TOP 1 service_account FROM sys.dm_server_services WHERE servicename LIKE 'SQL Server (%'"
 $account = Invoke-Sql "SELECT SUSER_SNAME()"
@@ -70,7 +77,11 @@ SELECT @sql += N'ALTER DATABASE ' + QUOTENAME(name) + N' SET SINGLE_USER WITH RO
 EXEC (@sql);
 IF SUSER_ID('FWIT_login') IS NOT NULL DROP LOGIN FWIT_login;
 "@ | Out-Null
-    Invoke-Sql "DROP USER IF EXISTS FWIT_member; DROP USER IF EXISTS FWIT_other;" 'FastWrappers-TSQL' | Out-Null
+    Invoke-Sql "DROP USER IF EXISTS FWIT_member; DROP USER IF EXISTS FWIT_other;
+        IF CERT_ID('FWIT_cert') IS NOT NULL DROP CERTIFICATE FWIT_cert;
+        IF ASYMKEY_ID('FWIT_key') IS NOT NULL DROP ASYMMETRIC KEY FWIT_key;" 'FastWrappers-TSQL' | Out-Null
+    foreach ($directory in $script:addedDirectories) { Invoke-Sql "DELETE dbo.AllowedDirectories WHERE DirectoryPath = N'$directory'" 'FastWrappers-TSQL' | Out-Null }
+    if (-not $hadMasterKey) { Invoke-Sql "IF EXISTS (SELECT * FROM sys.symmetric_keys WHERE name = '##MS_DatabaseMasterKey##') DROP MASTER KEY;" 'FastWrappers-TSQL' | Out-Null }
     if (Test-Path $WorkDir) { Remove-Item $WorkDir -Recurse -Force }
 }
 
@@ -134,7 +145,14 @@ WAITFOR DELAY '00:00:01.200';
     Invoke-Sql @"
 CREATE USER FWIT_member WITHOUT LOGIN; ALTER ROLE FastTransfer_Executor ADD MEMBER FWIT_member;
 CREATE USER FWIT_other WITHOUT LOGIN;
+EXEC dbo.CreateEncryptionCertificate @MasterKeyPassword = N'Tmp-$([guid]::NewGuid())', @CertificateName = N'FWIT_cert';
+CREATE ASYMMETRIC KEY FWIT_key WITH ALGORITHM = RSA_2048;
+GRANT CONTROL ON ASYMMETRIC KEY::FWIT_key TO FastWrappers_KeyReader;
 "@ 'FastWrappers-TSQL' | Out-Null
+    foreach ($directory in $FastTransferDir, $FastBCPDir, $WorkDir) {
+        $added = Invoke-Sql "INSERT dbo.AllowedDirectories SELECT N'$directory' WHERE NOT EXISTS (SELECT * FROM dbo.AllowedDirectories WHERE DirectoryPath = N'$directory'); SELECT @@ROWCOUNT;" 'FastWrappers-TSQL'
+        if ($added -eq 1) { $script:addedDirectories += $directory }
+    }
 
     # ---------------------------------------------------------------------
     # Cases: T-SQL to run, then a query that returns 1 when the result is the expected one.
@@ -202,6 +220,17 @@ CREATE USER FWIT_other WITHOUT LOGIN;
     Add-Case 'auth: secret in an encrypted connection string' $emptyTarget "DECLARE @cs nvarchar(4000)=dbo.EncryptString('Server=$ServerInstance;Database=FWIT_src;User ID=FWIT_login;Password={secret:file:fwit};TrustServerCertificate=True'); $transfer @sourceConnectionType='mssql', @sourceConnectStringSecure=@cs, @query='SELECT * FROM dbo.src', $target, @loadMode='Append', @settingsFile='$WorkDir\settings.json'" $same
     Add-Case 'auth: secret reference, adbc' $emptyTarget "$transfer $($sourceLogin.Replace("'mssql'", "'adbc_mssql'")), @sourcePasswordSecure='{secret:file:fwit}', $table, $targetAdbc, @loadMode='Append', @settingsFile='$WorkDir\settings.json'" $same
 
+    # Passwords and connection strings encrypted with a key of the server
+    $byCertificate = "DECLARE @p nvarchar(4000)=dbo.EncryptStringWithKey(N'$sqlPassword', N'Certificate', N'FWIT_cert');"
+    $byKey = "DECLARE @p nvarchar(4000)=dbo.EncryptStringWithKey(N'$sqlPassword', N'AsymKey', N'FWIT_key');"
+    $connectionPassword = $sqlPassword.Replace('"', '""')
+    $targetLogin = $target.Replace('@isTargetTrusted=1', "@targetUser='FWIT_login', @targetPasswordSecure=@p")
+    Add-Case 'keys: certificate' $emptyTarget "$byCertificate $transfer $sourceLogin, @sourcePasswordSecure=@p, $table, $targetLogin, @loadMode='Append'" $same
+    Add-Case 'keys: asymmetric key, adbc' $emptyTarget "$byKey $transfer $($sourceLogin.Replace("'mssql'", "'adbc_mssql'")), @sourcePasswordSecure=@p, $table, $($targetLogin.Replace("'msbulk'", "'adbc_mssql'")), @loadMode='Append'" $same
+    Add-Case 'keys: certificate, called by a member' $emptyTarget "EXECUTE AS USER='FWIT_member'; $byCertificate $transfer $sourceLogin, @sourcePasswordSecure=@p, $table, $targetLogin, @loadMode='Append', @debug=1; REVERT;" $same
+    Add-Case 'keys: connection string' $emptyTarget "DECLARE @cs nvarchar(4000)=dbo.EncryptStringWithKey(N'Server=$ServerInstance;Database=FWIT_src;User ID=FWIT_login;Password=""$connectionPassword"";TrustServerCertificate=True', N'Certificate', N'FWIT_cert'); $transfer @sourceConnectionType='mssql', @sourceConnectStringSecure=@cs, @query='SELECT * FROM dbo.src', $target, @loadMode='Append', @debug=1" $same
+    Add-Case 'keys: directory not allowed' '' "$($transfer.Replace($FastTransferDir, "$WorkDir\..")) $sourceNative, $table, $target, @loadMode='Append'" 'SELECT 1' 'is not allowed'
+
     # ADBC
     foreach ($method in "'None'", "'RangeId', @distributeKeyColumn='id'", "'Ntile', @distributeKeyColumn='id'", "'Physical'", "'Timepartition', @distributeKeyColumn='(d,year,month)'") {
         Add-Case "adbc: $method" $emptyTarget "$transfer $sourceAdbc, $table, $targetAdbc, @loadMode='Append', @method=$method, @degree=3" $same
@@ -243,6 +272,8 @@ CREATE USER FWIT_other WITHOUT LOGIN;
     Add-Case 'role: another user cannot run' '' "EXECUTE AS USER='FWIT_other'; $transfer $sourceNative, $table, $target, @loadMode='Append'" 'SELECT 1' 'permission was denied'
     Add-Case 'error: missing source table, seen by TRY CATCH' $emptyTarget "DECLARE @caught int=0; BEGIN TRY $transfer $sourceNative, @sourceSchema='dbo', @sourceTable='missing', $target, @loadMode='Append' END TRY BEGIN CATCH SET @caught=1 END CATCH; IF @caught=0 THROW 50000, 'no error raised', 1" (Get-RowCount 0)
     Add-Case 'error: wrong password' $emptyTarget "DECLARE @p nvarchar(4000)=dbo.EncryptString('wrong'); $transfer $sourceLogin, @sourcePasswordSecure=@p, $table, $target, @loadMode='Truncate'" (Get-RowCount 0) 'exit code'
+    Add-Case 'fastbcp: certificate' $partialTarget "$byCertificate $($export.Replace('@isTrusted=1', "@sourceuser='FWIT_login', @sourcepasswordSecure=@p")) $exportTable, @outputFile='@T.parquet', @outputDirectory='$WorkDir\out', @debug=1; $import'SELECT $columns FROM read_parquet(''$WorkDir\out\@T.parquet'')'" $sameColumns
+    Add-Case 'fastbcp: secret reference' $partialTarget "$($export.Replace('@isTrusted=1', "@sourceuser='FWIT_login', @sourcepasswordSecure='{secret:file:fwit}', @settingsfile='$WorkDir\settings.json'")) $exportTable, @outputFile='@T.parquet', @outputDirectory='$WorkDir\out'; $import'SELECT $columns FROM read_parquet(''$WorkDir\out\@T.parquet'')'" $sameColumns
     Add-Case 'error: binary not found' '' "$($transfer.Replace($FastTransferDir, "$WorkDir\none")) $sourceNative, $table, $target, @loadMode='Append'" 'SELECT 1' 'Error invoking FastTransfer'
     Add-Case 'error: query of 4000 characters' '' "DECLARE @q nvarchar(max)=N'SELECT * FROM dbo.src WHERE id<=10 /*'+REPLICATE(CAST(N'x' AS nvarchar(max)),5000)+N'*/'; $transfer $sourceNative, @query=@q, $target, @loadMode='Append'" 'SELECT 1' 'query is limited to 3999 characters'
     Add-Case 'error: adbc with a native type' "$emptyTarget INSERT FWIT_tgt.dbo.[@T] SELECT * FROM FWIT_src.dbo.src WHERE id<=10;" "$transfer $sourceAdbc, $table, $target, @loadMode='Truncate'" (Get-RowCount 10) 'exit code'

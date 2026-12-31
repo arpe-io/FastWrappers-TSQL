@@ -1,5 +1,5 @@
 -- =====================================================================
--- FastWrappers-TSQL 1.3.0 - Trust the CLR assembly
+-- FastWrappers-TSQL 1.4.0 - Trust the CLR assembly
 -- =====================================================================
 -- For an installation with the .bak or the .dacpac (the .sql script does it itself):
 --   .dacpac: run this script BEFORE the deployment
@@ -30,8 +30,8 @@ DECLARE @sql NVARCHAR(MAX);
 IF NOT EXISTS (SELECT * FROM sys.trusted_assemblies WHERE [hash] = @hash)
     EXEC sys.sp_add_trusted_assembly
         @hash = @hash,
-        @description = N'FastWrappers_TSQL Assembly v1.3.0';
-PRINT 'The assembly FastWrappers_TSQL v1.3.0 is trusted.';
+        @description = N'FastWrappers_TSQL Assembly v1.4.0';
+PRINT 'The assembly FastWrappers_TSQL v1.4.0 is trusted.';
 
 -- 2. Remove the hashes of the other versions, except the one of the installed assembly
 DECLARE @installedHash VARBINARY(64);

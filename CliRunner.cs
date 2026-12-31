@@ -1,6 +1,8 @@
 using Microsoft.SqlServer.Server;
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -15,6 +17,16 @@ namespace FastWrapper
 
 		private readonly StringBuilder real = new StringBuilder();
 		private readonly StringBuilder masked = new StringBuilder();
+		private readonly bool readsSecrets;
+
+		// Variables of the process, for the passwords that are not on the command line
+		public readonly Dictionary<string, string> Variables = new Dictionary<string, string>();
+
+		// readsSecrets: the CLI knows the secret references (see CliRunner.IsAtLeast)
+		public ArgumentLine(bool readsSecrets)
+		{
+			this.readsSecrets = readsSecrets;
+		}
 
 		public void AddSwitch(string name)
 		{
@@ -36,6 +48,19 @@ namespace FastWrapper
 		public void AddSecret(string name, string value)
 		{
 			Append(name, Quote(value), "\"<hidden>\"");
+		}
+
+		// The command line of a process is visible to the other users of the machine: the password goes in a variable
+		// of the process, named on the command line. A CLI too old to read it gets the password as before.
+		public void AddPassword(string name, string value)
+		{
+			if (readsSecrets && !CliRunner.IsSecretReference(value))
+			{
+				string variable = "FASTWRAPPERS_PASSWORD_" + (Variables.Count + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+				Variables.Add(variable, value);
+				value = "{secret:env:" + variable + "}";
+			}
+			AddSecret(name, value);
 		}
 
 		// --license takes a path, a URL or the content of the license: the content is masked.
@@ -137,6 +162,8 @@ namespace FastWrapper
 				RedirectStandardError = true,
 				CreateNoWindow = true
 			};
+			foreach (KeyValuePair<string, string> variable in arguments.Variables)
+				startInfo.EnvironmentVariables[variable.Key] = variable.Value;
 
 			using (Process process = Process.Start(startInfo))
 			{
@@ -199,22 +226,38 @@ namespace FastWrapper
 			return text.Length > length ? text.Substring(text.Length - length) : text;
 		}
 
-		// Value of a ...Secure parameter: encrypted by dbo.EncryptString, or a secret reference
-		// ({secret:<store>:<path>}), which holds no secret and is read by the CLI itself.
+		// Whether the executable has this version or a later one. False when its version cannot be read.
+		public static bool IsAtLeast(string exePath, Version minimum)
+		{
+			if (!File.Exists(exePath))
+				return false;
+			FileVersionInfo info = FileVersionInfo.GetVersionInfo(exePath);
+			return new Version(info.FileMajorPart, info.FileMinorPart, info.FileBuildPart) >= minimum;
+		}
+
+		public static bool IsSecretReference(string value)
+		{
+			return value.StartsWith("{secret:", StringComparison.OrdinalIgnoreCase) && value.EndsWith("}", StringComparison.Ordinal);
+		}
+
+		// Value of a ...Secure parameter: encrypted by dbo.EncryptStringWithKey or dbo.EncryptString, or a secret
+		// reference ({secret:<store>:<path>}), which holds no secret and is read by the CLI itself.
 		public static string DecryptSecure(string value, string parameterName)
 		{
 			if (string.IsNullOrWhiteSpace(value))
 				return null;
 			string trimmed = value.Trim();
-			if (trimmed.StartsWith("{secret:", StringComparison.OrdinalIgnoreCase) && trimmed.EndsWith("}", StringComparison.Ordinal))
+			if (IsSecretReference(trimmed))
 				return trimmed;
+			if (ServerKey.IsEncrypted(trimmed))
+				return ServerKey.Decrypt(trimmed, parameterName);
 			try
 			{
 				return KeyProvider.AesDecrypt(trimmed);
 			}
 			catch (Exception ex) when (ex is FormatException || ex is System.Security.Cryptography.CryptographicException)
 			{
-				throw new ArgumentException($"{parameterName} cannot be decrypted: pass the value returned by dbo.EncryptString, or a secret reference {{secret:<store>:<path>}}.");
+				throw new ArgumentException($"{parameterName} cannot be decrypted: pass the value returned by dbo.EncryptStringWithKey or dbo.EncryptString, or a secret reference {{secret:<store>:<path>}}.");
 			}
 		}
 

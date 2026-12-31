@@ -11,6 +11,7 @@ As a reminder :
 
 | FastWrappers-TSQL | FastTransfer | FastBCP | SQL Server (.bak) | SQL Server (.sql) |
 |---|---|---|---|---|
+| 1.4.0 | 1.3.x (validated with 1.3.0) | 1.6 to 1.9, with the options of 1.6 (validated with 1.9.0) | 2019+ | 2017+ |
 | 1.3.0 | 1.3.x (validated with 1.3.0) | 1.6 to 1.9, with the options of 1.6 (validated with 1.9.0) | 2019+ | 2017+ |
 | 1.2.0 | 0.18.x (validated with 0.18.2) | 1.6.x (validated with 1.6.7) | 2019+ | 2017+ |
 | 1.1.0 | 0.18.x | 1.4.x | 2019+ | 2017+ |
@@ -68,6 +69,7 @@ sqlcmd -S YourServer -i FastWrappers-TSQL.sql
 - Assembly registration with `sp_add_trusted_assembly` (secure method)
 - All stored procedures and functions
 - Security roles (FastTransfer_Executor, FastBCP_Executor)
+- A certificate to encrypt the passwords, if you set its password at the top of the script ([how](#passwords-encrypted-with-a-key-of-the-server))
 
 #### 3. **FastWrappers-TSQL.dacpac** (for Visual Studio or SqlPackage deployments)
 Data-tier package - **Compatible with SQL Server 2017 or higher**
@@ -83,10 +85,12 @@ SqlPackage /Action:Publish /SourceFile:FastWrappers-TSQL.dacpac /TargetServerNam
 ### Upgrading
 
 - **With the .sql script**: run the new script on the server. The existing database is kept, the assembly, the procedures and the function are recreated, and the hash of the previous assembly is removed from `sys.trusted_assemblies`.
-- **With the .bak file**: restore the new backup with `REPLACE`, then run the `FastWrappers-TSQL.trust.sql` of the new version. It also removes the hashes of the previous versions.
+- **With the .bak file**: back up the certificate of the passwords first ([how](#2-back-the-certificate-up)): it is replaced, with the list of the allowed directories. Then restore the new backup with `REPLACE`, then run the `FastWrappers-TSQL.trust.sql` of the new version. It also removes the hashes of the previous versions.
 - **With the .dacpac**: run the `FastWrappers-TSQL.trust.sql` of the new version, then deploy. The hash of the version being replaced is kept until the next run of the script.
 
 ⚠️ **`TRUSTWORTHY` is turned off** (from 1.3.0) when a previous installation left it `ON`: the `.dacpac` used to set it, and this README used to propose it for development servers. If you added objects of your own to this database that rely on it, check them before upgrading.
+
+**Upgrading from 1.3.x**: no parameter was renamed or removed, and the encrypted values you have still work. The procedures now run as the user `FastWrappers_KeyReader`: this changes nothing for the callers.
 
 ⚠️ **Upgrading from 1.2.x**: no parameter was renamed or removed. Three behaviors of the procedures change:
 - **Double quotes** in a value reach FastTransfer and FastBCP as they are written (`SELECT * FROM "dbo"."orders"`). Before, they were lost unless doubled: remove the workaround (`""dbo"".""orders""`) from your calls.
@@ -138,11 +142,117 @@ Get-AuthenticodeSignature "$env:TEMP\FastWrappers_TSQL.dll" | Format-List Status
 - With `@settingsFile`, FastTransfer creates a `logs` directory in its working directory, which is the one of SQL Server and is usually not writable (exit code 2). Set `Serilog:Properties:LogDirectory` to a full path the service account can write to.
 - The FastTransfer backup sources need the same read permission on the backup files, and keep their index the same way as FastBCP. The environment variable is `FASTTRANSFER_INDEX_DIR`.
 
-⚠️ The members of the executor roles choose the binary directory, and the process runs under the SQL Server service account: grant these roles to trusted users only, and give the service account no more rights than it needs.
+⚠️ The members of the executor roles choose the binary directory, and the process runs under the SQL Server service account. Limit them to the directories of `dbo.AllowedDirectories` ([how](#3-list-the-allowed-directories); while it is empty, any directory is accepted), grant these roles to trusted users only, and give the service account no more rights than it needs.
 
-### Passwords as secret references (FastTransfer 1.2+)
+### Passwords encrypted with a key of the server
 
-Instead of an encrypted password, `@sourcePasswordSecure` and `@targetPasswordSecure` accept a **secret reference**, in clear: `{secret:<store>:<path>}`. FastTransfer reads the secret itself when the run starts, so the password is neither in the T-SQL code nor on the command line of the process.
+From 1.4.0, `dbo.EncryptStringWithKey` encrypts a password or a connection string with a **certificate of the `FastWrappers-TSQL` database**. The key never leaves SQL Server, and is not in this repository, unlike the one of `dbo.EncryptString`.
+
+#### 1. Create the certificate
+
+With the `.sql` script, replace `<CHANGE_ME>` in the `SETTINGS`, at the top, before you run it:
+
+```sql
+DECLARE @MasterKeyPassword NVARCHAR(128) = N'<CHANGE_ME>';
+DECLARE @RebuildCertificate BIT = 0;
+```
+
+- Password not changed: no certificate is created, the rest is installed.
+- Certificate already there: it is **kept**, whatever the password.
+- `@RebuildCertificate = 1`: it is created again. The passwords it encrypted can no longer be read, and must be encrypted again.
+
+After an installation with the `.bak` or the `.dacpac`, or later, use the procedure that the script calls (`db_owner` only):
+
+```sql
+EXEC dbo.CreateEncryptionCertificate
+     @MasterKeyPassword = N'<a strong password>';
+```
+
+Keep this password: it protects the master key of the database, and is needed to move the database to another server.
+
+#### 2. Back the certificate up
+
+Without it, the encrypted values are lost. Keep the two files and their password out of the server:
+
+```sql
+BACKUP CERTIFICATE FastWrappersCert
+TO FILE = 'D:\Safe\FastWrappersCert.cer'
+WITH PRIVATE KEY (
+     FILE = 'D:\Safe\FastWrappersCert.pvk',
+     ENCRYPTION BY PASSWORD = '<another strong password>');
+```
+
+#### 3. List the allowed directories
+
+```sql
+INSERT dbo.AllowedDirectories (DirectoryPath)
+VALUES (N'D:\FastTransfer'),
+       (N'D:\FastBCP');
+```
+
+The members of the executor roles choose the directory of the program, which receives the password. So a value encrypted with a key is **refused while this table is empty**. As soon as it has a row, it applies to **all the calls** of the two procedures, subdirectories included. The executor roles can neither read nor change it.
+
+⚠️ The SQL Server service account must not be able to write to these directories: an export could otherwise put a file there.
+
+#### 4. Encrypt, then use the value
+
+```sql
+DECLARE @pwd nvarchar(4000) = dbo.EncryptStringWithKey(
+     N'YourPassword',
+     N'Certificate',
+     N'FastWrappersCert');
+
+EXEC dbo.xp_RunFastTransfer_secure
+     ...
+     @sourceUser = N'etl_reader',
+     @sourcePasswordSecure = @pwd,
+```
+
+The value starts with `{cert:FastWrappersCert}`: the procedures find the key with it, and need no other parameter. Each call can use several keys, and the values of `dbo.EncryptString` still work.
+
+| Parameter | Default | Values |
+|---|---|---|
+| `@plainText` | | Up to about 2500 characters (fewer with accents) |
+| `@encoderType` | `Certificate` | `Certificate` or `AsymKey` |
+| `@keyName` | `FastWrappersCert` | A certificate or an asymmetric key of the database, protected by its master key |
+
+SQL Server does not accept a call with fewer arguments: write `DEFAULT` for the ones you leave out. Symmetric keys are not accepted, because a function cannot open them.
+
+To use a key of your own, let the procedures read it:
+
+```sql
+CREATE ASYMMETRIC KEY MyKey WITH ALGORITHM = RSA_2048;
+GRANT CONTROL ON ASYMMETRIC KEY::MyKey TO FastWrappers_KeyReader;
+```
+
+#### What it protects
+
+- A member of an executor role can **use** an encrypted password, but cannot decrypt it: the two procedures and the function run as the user `FastWrappers_KeyReader`, which has no login, and is the only one with a permission on the key.
+- The password is not on the command line of the process: it is in a variable of this process only, with FastTransfer 1.2 or FastBCP 1.8.1, or later. With an older version, it is on the command line, as before. A **connection string** always is: put a [secret reference](#passwords-as-secret-references) in it.
+- A member also chooses the server to connect to, so they could send the password to a server of their own. Grant the roles to trusted users only.
+- A `db_owner` of this database and a `sysadmin` can decrypt.
+
+#### Move or restore
+
+| Case | What to do |
+|---|---|
+| Upgrade with the `.sql` or the `.dacpac` | Nothing: the certificate and the directories are kept |
+| Upgrade with the `.bak` | Both are **replaced** by an empty database: restore the certificate (below), and fill the directories again |
+| Database restored on another server | `OPEN MASTER KEY DECRYPTION BY PASSWORD = '...'; ALTER MASTER KEY ADD ENCRYPTION BY SERVICE MASTER KEY;` |
+
+```sql
+CREATE MASTER KEY ENCRYPTION BY PASSWORD = '<a strong password>';
+CREATE CERTIFICATE FastWrappersCert
+FROM FILE = 'D:\Safe\FastWrappersCert.cer'
+WITH PRIVATE KEY (
+     FILE = 'D:\Safe\FastWrappersCert.pvk',
+     DECRYPTION BY PASSWORD = '<the password of the backup>');
+EXEC dbo.CreateEncryptionCertificate;  -- keeps it, and grants the permission
+```
+
+### Passwords as secret references
+
+With FastTransfer 1.2 or FastBCP 1.8.1, or later. Instead of an encrypted password, `@sourcePasswordSecure`, `@targetPasswordSecure` and `@sourcepasswordSecure` accept a **secret reference**, in clear: `{secret:<store>:<path>}`. The program reads the secret itself when the run starts, so the password is neither in the T-SQL code nor on the command line of the process.
 
 ```sql
      @sourceUser = N'etl_reader',
@@ -150,10 +260,10 @@ Instead of an encrypted password, `@sourcePasswordSecure` and `@targetPasswordSe
 ```
 
 - The secret is read by the **SQL Server service account**. The Windows Credential Manager (`wincred`, default store on Windows) holds the credentials of one account only: create the credential as this account, or use another store (`file`, `keepass`, `env`, and `keyring` or `bao` from 1.3).
-- For the `file` store, give the directory with `FASTTRANSFER_SECRETS_FILE_DIR` or in the `Secrets` section of `@settingsFile`. An environment variable must be set at machine level, then the SQL Server service restarted.
-- In a connection string, write the reference as the value of a key (`Password={secret:...}`), then encrypt the string with `dbo.EncryptString` as usual.
+- For the `file` store, give the directory with `FASTTRANSFER_SECRETS_FILE_DIR` (`FASTBCP_SECRETS_FILE_DIR` for FastBCP) or in the `Secrets` section of `@settingsFile`. An environment variable must be set at machine level, then the SQL Server service restarted.
+- In a connection string, write the reference as the value of a key (`Password={secret:...}`), then encrypt the string as usual.
 
-See the [FastTransfer documentation](https://fasttransfer-docs.arpe.io/latest/documentation/cli/secrets).
+See the documentation of [FastTransfer](https://fasttransfer-docs.arpe.io/latest/documentation/cli/secrets) and [FastBCP](https://fastbcp-docs.arpe.io/latest/documentation/cli/secrets).
 
 ## Security Roles
 
@@ -196,7 +306,7 @@ ALTER ROLE [FastBCP_Executor] ADD MEMBER [YourUserName];
 GO
 ```
 
-**Note:** Users also need access to the **dbo.EncryptString** function to generate encrypted passwords. The `.sql` script grants it to both roles; with the `.bak`, grant it explicitly:
+**Note:** Both roles can also run **dbo.EncryptStringWithKey**. For **dbo.EncryptString**, the `.sql` script grants it to both roles; with the `.bak` or the `.dacpac`, grant it explicitly:
 
 ```sql
 GRANT EXECUTE ON dbo.EncryptString TO [FastTransfer_Executor];
@@ -208,7 +318,15 @@ GO
 
 Once installed and configured, the FastWrappers-TSQL assembly provides the following objects:
 
-### 1. **dbo.EncryptString** - Password Encryption Function
+### 1. **dbo.EncryptStringWithKey** and **dbo.EncryptString** - Password Encryption Functions
+```sql
+SELECT dbo.EncryptStringWithKey(
+     N'YourPassword',
+     N'Certificate',
+     N'FastWrappersCert');
+```
+Encrypts a string with a certificate or an asymmetric key of the database: see [Passwords encrypted with a key of the server](#passwords-encrypted-with-a-key-of-the-server). Its values go in the same parameters as those of `dbo.EncryptString`:
+
 ```sql
 SELECT dbo.EncryptString('YourPassword')
 ```
@@ -216,7 +334,7 @@ Encrypts a string using AES-256. Use this function to generate the values of the
 
 **Returns:** Base64-encoded encrypted string
 
-⚠️ The AES key is hard coded in `KeyProvider.cs` as a sample, and it is public: with the released packages, anyone who reads an encrypted value can decrypt it. For production use, change it and compile your own assembly, or use [secret references](#passwords-as-secret-references-fasttransfer-12).
+⚠️ The AES key is hard coded in `KeyProvider.cs` as a sample, and it is public: with the released packages, anyone who reads an encrypted value can decrypt it. For production use, take `dbo.EncryptStringWithKey` or [secret references](#passwords-as-secret-references).
 
 ### 2. **dbo.xp_RunFastTransfer_secure** - Data Transfer Wrapper
 ```sql
@@ -249,7 +367,7 @@ Wraps the **FastTransfer** CLI to transfer data between databases with streaming
 | `@sourceDSN` | NULL | ODBC DSN (instead of `@sourceServer`). The database and the credentials are optional: the DSN can hold them |
 | `@sourceProvider` | NULL | OLEDB provider (e.g. `MSOLEDBSQL`, `NZOLEDB`) |
 | `@isSourceTrusted` | 0 | Integrated authentication on the source. Without it, `@sourceUser` and `@sourcePasswordSecure` are required (except with a connection string, a DSN, a DuckDB or a backup source) |
-| `@sourceUser` / `@sourcePasswordSecure` | NULL | Source credentials. The password is encrypted, or a [secret reference](#passwords-as-secret-references-fasttransfer-12). With `backup_mssql`: private key file of an encrypted backup and its password. Not used with `backup_rman` |
+| `@sourceUser` / `@sourcePasswordSecure` | NULL | Source credentials. The password is encrypted, or a [secret reference](#passwords-as-secret-references). With `backup_mssql`: private key file of an encrypted backup and its password. Not used with `backup_rman` |
 | `@sourceDatabase` | NULL | Source database. Required unless a connection string, a DSN or a DuckDB source is used. With `backup_mssql` and `backup_rman`: names or patterns of the backup files, separated by `;` (e.g. `erp_full.bak;erp_log_*.trn`) |
 | `@fileInput` / `@query` | NULL | File containing the SQL query, or SQL query of less than 4000 characters (mutually exclusive) |
 | `@sourceSchema` / `@sourceTable` | NULL | Source table (required by the methods Physical and DBPartition) |
@@ -257,7 +375,7 @@ Wraps the **FastTransfer** CLI to transfer data between databases with streaming
 | `@targetConnectStringSecure` | NULL | Encrypted target connection string. Exclusive with server/credentials/database |
 | `@targetServer` / `@targetDatabase` | NULL | Target server and database. Required unless a connection string is used. For a DuckDB target, `@targetServer` is the `.duckdb` file and no database nor credentials are needed |
 | `@isTargetTrusted` | 0 | Integrated authentication on the target |
-| `@targetUser` / `@targetPasswordSecure` | NULL | Target credentials. The password is encrypted, or a [secret reference](#passwords-as-secret-references-fasttransfer-12) |
+| `@targetUser` / `@targetPasswordSecure` | NULL | Target credentials. The password is encrypted, or a [secret reference](#passwords-as-secret-references) |
 | `@targetSchema` / `@targetTable` | *required* | Target table |
 | `@loadMode` | *required* | `Append`, `Truncate` or `Create`. ⚠️ `Create` creates the target table when it does not exist, and **truncates** it when it exists |
 | `@batchSize` | 1048576 | Bulk copy batch size. Not used with an `adbc_*` target |
@@ -305,7 +423,7 @@ Wraps the **FastBCP** CLI to export data from databases to files with streaming 
 | `@sourcedsn` | NULL | ODBC DSN (exclusive with provider/server) |
 | `@sourceprovider` | NULL | OLEDB provider (e.g. `MSOLEDBSQL`, `NZOLEDB`) |
 | `@sourceserver` | NULL | `Server`, `Server\Instance` or `Server:Port`. With `backup_mssql` and `backup_rman`: directory of the backups |
-| `@sourceuser` / `@sourcepasswordSecure` | NULL | Credentials (encrypted password). With `backup_mssql`: private key file of an encrypted backup and its password. Not used with `backup_rman` |
+| `@sourceuser` / `@sourcepasswordSecure` | NULL | Credentials. The password is encrypted, or a [secret reference](#passwords-as-secret-references). With `backup_mssql`: private key file of an encrypted backup and its password. Not used with `backup_rman` |
 | `@isTrusted` | 0 | Integrated authentication (exclusive with user/password). Not used with `backup_mssql` and `backup_rman` |
 | `@sourcedatabase` | NULL | Required when no connection string is used. With `backup_mssql` and `backup_rman`: names or patterns of the backup files, separated by `;` (e.g. `sales_*.bak`, `sales_full.bak;sales_diff.bak`) |
 | `@applicationintent` | `ReadOnly` | `ReadOnly` or `ReadWrite` (mssql, msoledbsql and oledb only) |
@@ -397,7 +515,7 @@ When you set `@debug = 1`, both stored procedures also output in the Messages ta
 
 ## Usage Examples
 
-All the examples use encrypted passwords: use `SELECT dbo.EncryptString('<YourPassWordToEncrypt>')` to get them.
+All the examples use encrypted passwords: replace them with the values of `dbo.EncryptStringWithKey` ([how](#passwords-encrypted-with-a-key-of-the-server)) or of `dbo.EncryptString`.
 
 ### Copy one table using 12 threads between two MSSQL instances 
 ```TSQL
