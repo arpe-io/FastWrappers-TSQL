@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Builds and validates the FastWrappers-TSQL packages (.dacpac, .bak and replayable .sql).
+    Builds and validates the FastWrappers-TSQL packages (.dacpac, .bak, replayable .sql and trust script).
 
 .DESCRIPTION
     Expects the project to be built. Run it on a dedicated SQL Server instance (LocalDB in CI):
@@ -19,7 +19,9 @@ param(
     # Git tag being released (e.g. v1.2.0 or 1.2.0). Must match the version of the code when provided.
     [string]$Tag = '',
     # Highest database version allowed in the .bak: 904 = SQL Server 2019. 0 disables the check.
-    [int]$MaxDatabaseVersion = 904
+    [int]$MaxDatabaseVersion = 904,
+    # Publisher expected in the Authenticode signature of the assembly. Empty: an unsigned assembly is accepted.
+    [string]$Publisher = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -80,7 +82,18 @@ trap {
     break
 }
 
+# Removes the trust of the hash, and restarts the database so that the assembly is not kept loaded
+function Remove-TrustedHash([string]$Database) {
+    Invoke-Sql @"
+DECLARE @hash varbinary(64) = 0x$dllHash;
+IF EXISTS (SELECT * FROM sys.trusted_assemblies WHERE [hash] = @hash) EXEC sys.sp_drop_trusted_assembly @hash = @hash;
+ALTER DATABASE [$Database] SET OFFLINE WITH ROLLBACK IMMEDIATE;
+ALTER DATABASE [$Database] SET ONLINE;
+"@
+}
+
 function Test-Installation([string]$Label, [string]$Database = $DatabaseName) {
+    Assert-True ((Get-SqlScalar "SELECT CAST(is_trustworthy_on AS int) FROM sys.databases WHERE name = N'$Database'") -eq 0) "${Label}: TRUSTWORTHY is OFF"
     $assemblyName = Get-SqlScalar "SELECT clr_name FROM sys.assemblies WHERE name = 'FastWrappers_TSQL'" $Database
     Assert-True ($assemblyName -like "*version=$AssemblyVersion,*") "${Label}: assembly version is $AssemblyVersion"
     foreach ($procedure in 'xp_RunFastTransfer_secure', 'xp_RunFastBCP_secure') {
@@ -109,11 +122,12 @@ $expectations = @(
     @{ File = 'FastWrappers_TSQL.sqlproj';     Pattern = "<DacVersion>$([regex]::Escape($AssemblyVersion))</DacVersion>" },
     @{ File = 'FastWrappers-TSQL.sql';         Pattern = "FastWrappers-TSQL $escaped - Complete" },
     @{ File = 'FastWrappers-TSQL.sql';         Pattern = "Assembly v$escaped'" },
+    @{ File = 'FastWrappers-TSQL.trust.sql';   Pattern = "FastWrappers-TSQL $escaped - Trust" },
+    @{ File = 'FastWrappers-TSQL.trust.sql';   Pattern = "Assembly v$escaped'" },
     @{ File = 'xp_RunFastTransfer_secure.sql'; Pattern = "FastWrappers-TSQL $escaped," },
     @{ File = 'xp_RunFastBCP_secure.sql';      Pattern = "FastWrappers-TSQL $escaped," },
     @{ File = 'samples\samples.sql';           Pattern = "FastWrappers-TSQL $escaped " },
-    @{ File = 'README.md';                     Pattern = "(?m)^\| $escaped \|" },
-    @{ File = 'README.md';                     Pattern = "Assembly v$escaped'" }
+    @{ File = 'README.md';                     Pattern = "(?m)^\| $escaped \|" }
 )
 foreach ($expectation in $expectations) {
     $content = [IO.File]::ReadAllText((Join-Path $RepoRoot $expectation.File))
@@ -122,6 +136,15 @@ foreach ($expectation in $expectations) {
 if ($Tag) {
     Assert-True (($Tag -replace '^v', '') -eq $Version) "tag '$Tag' matches the version $Version"
 }
+
+$signature = Get-AuthenticodeSignature $dllPath
+$certificate = $signature.SignerCertificate
+if ($Publisher) {
+    Assert-True ($signature.Status -eq 'Valid') "the signature of the assembly is valid ($($signature.Status))"
+    Assert-True ($certificate.Subject -match "O=$([regex]::Escape($Publisher))(,|$)") "the assembly is signed by $Publisher"
+    Assert-True ($null -ne $signature.TimeStamperCertificate) 'the signature has a timestamp'
+}
+Write-Host "Signature: $(if ($certificate) { "$($certificate.Subject), valid until $($certificate.NotAfter.ToString('yyyy-MM-dd'))" } else { 'none' })"
 
 # ---------------------------------------------------------------------
 Write-Step 'Prepare the output directory'
@@ -136,20 +159,33 @@ $OutputDir = (Resolve-Path $OutputDir).Path
 $outDacpac = Join-Path $OutputDir 'FastWrappers-TSQL.dacpac'
 $outBak = Join-Path $OutputDir 'FastWrappers-TSQL.bak'
 $outSql = Join-Path $OutputDir 'FastWrappers-TSQL.sql'
-Remove-Item $outDacpac, $outBak, $outSql -ErrorAction SilentlyContinue
+$outTrust = Join-Path $OutputDir 'FastWrappers-TSQL.trust.sql'
+Remove-Item $outDacpac, $outBak, $outSql, $outTrust -ErrorAction SilentlyContinue
 Copy-Item $dacpacPath $outDacpac
-
-# ---------------------------------------------------------------------
-Write-Step 'Deploy the .dacpac'
-# ---------------------------------------------------------------------
-& $SqlPackage /Action:Publish "/SourceFile:$outDacpac" "/TargetServerName:$ServerInstance" "/TargetDatabaseName:$DatabaseName" /TargetTrustServerCertificate:True /p:IncludeCompositeObjects=True
-if ($LASTEXITCODE -ne 0) { throw "SqlPackage failed with exit code $LASTEXITCODE" }
 
 $dllBytes = [IO.File]::ReadAllBytes((Resolve-Path $dllPath).Path)
 $sha512 = [Security.Cryptography.SHA512]::Create()
 $dllHash = ([BitConverter]::ToString($sha512.ComputeHash($dllBytes))) -replace '-', ''
+
+# ---------------------------------------------------------------------
+Write-Step 'Create the trust script'
+# ---------------------------------------------------------------------
+$certificateHex = if ($certificate) { '0x' + ([BitConverter]::ToString($certificate.RawData) -replace '-', '') } else { 'NULL' }
+$trustSql = [IO.File]::ReadAllText((Join-Path $RepoRoot 'FastWrappers-TSQL.trust.sql'))
+Assert-True ($trustSql.Contains('__ASSEMBLY_HASH__') -and $trustSql.Contains('__PUBLISHER_CERTIFICATE__')) 'the trust template holds the placeholders'
+$trustSql = $trustSql.Replace('__ASSEMBLY_HASH__', "0x$dllHash").Replace('__PUBLISHER_CERTIFICATE__', $certificateHex)
+[IO.File]::WriteAllText($outTrust, $trustSql, (New-Object Text.UTF8Encoding($true)))
+
+# ---------------------------------------------------------------------
+Write-Step 'Deploy the .dacpac, after the trust script'
+# ---------------------------------------------------------------------
+Invoke-Sql $trustSql
+& $SqlPackage /Action:Publish "/SourceFile:$outDacpac" "/TargetServerName:$ServerInstance" "/TargetDatabaseName:$DatabaseName" /TargetTrustServerCertificate:True /p:IncludeCompositeObjects=True
+if ($LASTEXITCODE -ne 0) { throw "SqlPackage failed with exit code $LASTEXITCODE" }
+
 $deployedHash = Get-SqlScalar "SELECT CONVERT(varchar(130), HASHBYTES('SHA2_512', af.content), 2) FROM sys.assembly_files af JOIN sys.assemblies a ON a.assembly_id = af.assembly_id WHERE a.name = 'FastWrappers_TSQL' AND af.file_id = 1" $DatabaseName
 Assert-True ($deployedHash -eq $dllHash) 'the deployed assembly is the built assembly'
+Test-Installation '.dacpac'
 
 # ---------------------------------------------------------------------
 Write-Step 'Create the .bak'
@@ -177,6 +213,7 @@ Write-Step 'Check that the .sql upgrades a .bak/.dacpac installation (with its g
 Invoke-Sql @"
 CREATE USER [ci_member] WITHOUT LOGIN;
 ALTER ROLE [FastBCP_Executor] ADD MEMBER [ci_member];
+ALTER DATABASE CURRENT SET TRUSTWORTHY ON; -- as the .dacpac did before 1.3
 "@ $DatabaseName
 Invoke-Sql $installSql
 Test-Installation 'upgrade'
@@ -211,9 +248,24 @@ Write-Step 'Check that the .bak can be restored, with the logical file names of 
 $dataPath = Join-Path $OutputDir 'restore_test.mdf'
 $logPath = Join-Path $OutputDir 'restore_test.ldf'
 Invoke-Sql "RESTORE DATABASE [$RestoreTestDatabase] FROM DISK = N'$outBak' WITH MOVE N'$DatabaseName' TO N'$dataPath', MOVE N'${DatabaseName}_log' TO N'$logPath'"
+Remove-TrustedHash $RestoreTestDatabase
+$refused = $false
+try { [void](Get-SqlScalar "SELECT dbo.EncryptString(N'test')" $RestoreTestDatabase) } catch { $refused = $true }
+Assert-True $refused 'restored .bak: the assembly does not run before it is trusted'
+Invoke-Sql $trustSql
 Test-Installation 'restored .bak' $RestoreTestDatabase
+
+if ($certificate) {
+    $publisherOption = '@TrustPublisher BIT = 0'
+    Assert-True ($trustSql.Contains($publisherOption)) 'the trust script holds the @TrustPublisher option'
+    $trustPublisherSql = $trustSql.Replace($publisherOption, '@TrustPublisher BIT = 1')
+    Invoke-Sql $trustPublisherSql
+    Invoke-Sql $trustPublisherSql
+    Remove-TrustedHash $RestoreTestDatabase
+    Test-Installation 'restored .bak, publisher trusted and no hash' $RestoreTestDatabase
+}
 
 Write-Step 'Packages'
 Remove-CreatedDatabases
 Get-ChildItem $OutputDir -File | Format-Table Name, Length -AutoSize | Out-String | Write-Host
-foreach ($file in $outDacpac, $outBak, $outSql) { Assert-True (Test-Path $file) "$(Split-Path $file -Leaf) is ready" }
+foreach ($file in $outDacpac, $outBak, $outSql, $outTrust) { Assert-True (Test-Path $file) "$(Split-Path $file -Leaf) is ready" }

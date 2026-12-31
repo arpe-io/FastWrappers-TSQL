@@ -126,6 +126,14 @@ GO
 PRINT 'Assembly loaded and added to trusted list.';
 GO
 
+-- TRUSTWORTHY is not needed: turn it off when a previous installation (dacpac) left it on
+IF EXISTS (SELECT * FROM sys.databases WHERE database_id = DB_ID() AND is_trustworthy_on = 1)
+BEGIN
+    ALTER DATABASE CURRENT SET TRUSTWORTHY OFF;
+    PRINT 'TRUSTWORTHY set to OFF.';
+END
+GO
+
 -- =====================================================================
 -- STEP 4: Create CLR Function - EncryptString
 -- =====================================================================

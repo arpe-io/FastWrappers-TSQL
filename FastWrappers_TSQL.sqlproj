@@ -25,7 +25,7 @@
     <Recovery>SIMPLE</Recovery>
     <PageVerify>CHECKSUM</PageVerify>
     <EnableFullTextSearch>False</EnableFullTextSearch>
-    <Trustworthy>True</Trustworthy>
+    <Trustworthy>False</Trustworthy>
     <PermissionSet>UNSAFE</PermissionSet>
     <AssemblyOwner>dbo</AssemblyOwner>
     <SignAssembly>True</SignAssembly>
@@ -94,6 +94,10 @@
     <Build Include="xp_RunFastTransfer_secure.sql" />
     <Build Include="xp_RunFastBCP_secure.sql" />
   </ItemGroup>
+  <!-- Release: /p:SignedAssembly=<path of the signed DLL> puts this file in the .dacpac, in place of the compiled one -->
+  <Target Name="UseSignedAssembly" AfterTargets="CoreCompile" Condition="'$(SignedAssembly)' != ''">
+    <Copy SourceFiles="$(SignedAssembly)" DestinationFiles="@(IntermediateAssembly)" />
+  </Target>
   <PropertyGroup>
     <PostBuildEvent>
     </PostBuildEvent>

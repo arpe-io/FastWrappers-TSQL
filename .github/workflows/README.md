@@ -4,11 +4,11 @@
 
 ## Triggers
 
-| Event | Packages validated | Workflow artifact | GitHub release |
-|---|---|---|---|
-| Pull request to `master` | Yes | Yes | No |
-| Push to `master` | Yes | Yes | No |
-| Tag `vX.Y.Z` or `X.Y.Z` | Yes | Yes | Yes |
+| Event | Assembly signed | Packages validated | Workflow artifact | GitHub release |
+|---|---|---|---|---|
+| Pull request to `master` | No | Yes | Yes | No |
+| Push to `master` | No | Yes | Yes | No |
+| Tag `vX.Y.Z`, on a commit of `master` | Yes, after approval | Yes | Yes | Yes |
 
 A change that touches only the documentation (`*.md`, `LICENSE.txt`, `.gitignore`) runs nothing.
 
@@ -20,16 +20,30 @@ A change that touches only the documentation (`*.md`, `LICENSE.txt`, `.gitignore
 | **FastWrappers-TSQL.bak** | Backup of the database, created with LocalDB 2019 | 2019+ |
 | **FastWrappers-TSQL.dacpac** | Data-tier package, to publish with SqlPackage or Visual Studio | 2017+ |
 
+| **FastWrappers-TSQL.trust.sql** | Enables CLR and trusts the assembly, for the `.bak` and the `.dacpac` | 2017+ |
+
+## Signature
+
+For a tag, the assembly is signed (Authenticode, SSL.com eSigner, certificate of Architecture & Performance) before the packages are made: the signature changes its hash. The `.dacpac` is then built again around the signed file (`/p:SignedAssembly=<path>`).
+
+The secrets `SSL_ESIGNER_ES_USERNAME`, `SSL_ESIGNER_ES_PASSWORD`, `SSL_ESIGNER_CREDENTIAL_ID` and `SSL_ESIGNER_TOTP` are in the environment `release` (Settings > Environments). Only the tags `v*` can use it, and a reviewer must approve the run. Do not copy them to the repository or organization secrets: a workflow on any branch could then sign without approval.
+
+The actions are pinned by commit. To update one, replace the SHA and the version in the comment.
+
+When the certificate is renewed, the servers that trust the publisher (`@TrustPublisher = 1`) must run the trust script of the new version once. Say so in the release notes.
+
 ## What is checked
 
 The logic is in [Build-Packages.ps1](../scripts/Build-Packages.ps1). Any failed check stops the workflow, so no release is published with a missing or broken package:
 
 - the versions are aligned between the assembly, the project, the scripts, the README and the tag
-- the `.dacpac` deploys, and the deployed assembly is the built one
+- for a tag: the signature is valid, has a timestamp and is the one of Architecture & Performance
+- the `.dacpac` deploys after the trust script, and the deployed assembly is the built one
 - the `.bak` has a database version compatible with SQL Server 2019 (904)
 - the `.sql` upgrades a `.bak` / `.dacpac` installation, can be replayed (members of the roles and grants are kept), and installs on a server without the database
 - the `.bak` can be restored, with the logical file names given in the README
-- the CLR function `dbo.EncryptString` runs after each of these installations
+- the assembly of a restored `.bak` is refused before the trust script, and runs after it (with the hash, then with the publisher certificate alone when the assembly is signed)
+- `TRUSTWORTHY` is `OFF` and the CLR function `dbo.EncryptString` runs after each of these installations
 
 FastTransfer and FastBCP are not available on the runner: the procedures are created and the CLR assembly is loaded, but no transfer or export is run. Before a release, run the integration tests on an instance where the new version is installed, with the binaries and a license:
 
@@ -51,9 +65,10 @@ public const string FastBCP = "<validated FastBCP version>";
 Then align the same version in:
 - [FastWrappers_TSQL.sqlproj](../../FastWrappers_TSQL.sqlproj): `<DacVersion>x.y.z.0</DacVersion>`
 - [FastWrappers-TSQL.sql](../../FastWrappers-TSQL.sql): script header and description of the trusted assembly
+- [FastWrappers-TSQL.trust.sql](../../FastWrappers-TSQL.trust.sql): script header, description of the trusted assembly and message
 - [xp_RunFastTransfer_secure.sql](../../xp_RunFastTransfer_secure.sql) and [xp_RunFastBCP_secure.sql](../../xp_RunFastBCP_secure.sql): header comments
 - [samples/samples.sql](../../samples/samples.sql): header comment
-- [README.md](../../README.md): compatibility table and description of the trusted assembly
+- [README.md](../../README.md): compatibility table
 
 ### 2. Merge, then Tag
 
@@ -62,10 +77,10 @@ git tag vx.y.z
 git push origin vx.y.z
 ```
 
-### 3. Verify the Release
+### 3. Approve, then Verify the Release
 
-1. Go to the **Actions** tab and check the "Build and Release Packages" workflow
-2. Once completed, the release with the 3 packages is in the **Releases** page
+1. Go to the **Actions** tab, open the run of the tag and approve the environment `release` (**Review deployments**)
+2. Once completed, the release with the 3 packages and the trust script is in the **Releases** page
 
 ## Running it Locally
 
@@ -85,4 +100,6 @@ sqllocaldb delete FWPackages
 
 - **Versions are not aligned**: the message names the file to update (see step 1).
 - **The tag does not match the version**: delete the tag, fix the version or the tag, and push it again.
+- **The tag is not on master**: only a merged commit is signed. Delete the tag, merge, and tag the merge commit.
+- **The signature fails**: nothing is published. Check the 4 secrets and the certificate on SSL.com, then run the failed jobs again.
 - **The `.bak` is not compatible with SQL Server 2019**: the LocalDB instance is not a 2019 one, check the "Setup SQL Server 2019 (LocalDB)" step.

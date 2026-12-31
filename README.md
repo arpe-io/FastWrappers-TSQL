@@ -19,7 +19,9 @@ To check the version installed on a server: `SELECT clr_name FROM [FastWrappers-
 
 ## Installation
 
-Download the latest release from the [Releases page](https://github.com/arpe-io/FastWrappers-TSQL/releases). Each release provides 3 installation options:
+Download the latest release from the [Releases page](https://github.com/arpe-io/FastWrappers-TSQL/releases). Each release provides 3 installation options, and a script that trusts the assembly for two of them.
+
+The assembly is an `UNSAFE` one (it starts processes), so SQL Server must trust it. **`TRUSTWORTHY` is not needed and stays `OFF`** with the 3 options. From 1.3.0, the assembly is also signed by Architecture & Performance (Authenticode, SSL.com).
 
 ### Installation Methods
 
@@ -29,9 +31,7 @@ SQL Server Backup file - **Requires SQL Server 2019 or higher**
 ✅ **Fastest installation method**  
 ✅ **Pre-configured database with all objects**
 
-⚠️ **Post-installation configuration required:**
-- Enable CLR integration (`sp_configure 'clr enabled', 1`)
-- Trust the assembly using `sp_add_trusted_assembly` (see [Post-Installation Configuration](#post-installation-configuration))
+⚠️ **Run `FastWrappers-TSQL.trust.sql` after the restore**: it enables CLR and trusts the assembly (see [Trusting the assembly](#trusting-the-assembly))
 
 **Installation:**
 ```sql
@@ -41,6 +41,9 @@ FROM DISK = 'C:\path\to\FastWrappers-TSQL.bak'
 WITH MOVE 'FastWrappers-TSQL' TO 'C:\path\to\FastWrappers-TSQL.mdf',
      MOVE 'FastWrappers-TSQL_log' TO 'C:\path\to\FastWrappers-TSQL_log.ldf';
 GO
+```
+```powershell
+sqlcmd -S YourServer -b -i FastWrappers-TSQL.trust.sql
 ```
 
 #### 2. **FastWrappers-TSQL.sql** (Alternative, also for older SQL Server versions)
@@ -67,24 +70,23 @@ sqlcmd -S YourServer -i FastWrappers-TSQL.sql
 #### 3. **FastWrappers-TSQL.dacpac** (for Visual Studio or SqlPackage deployments)
 Data-tier package - **Compatible with SQL Server 2017 or higher**
 
-⚠️ **Post-installation configuration required**, as with the `.bak` (see [Post-Installation Configuration](#post-installation-configuration))
+⚠️ **Run `FastWrappers-TSQL.trust.sql` before the deployment**: it enables CLR and trusts the assembly (see [Trusting the assembly](#trusting-the-assembly)). Without it, the deployment fails with error 10327 (the assembly is not trusted).
 
 **Installation:**
 ```powershell
+sqlcmd -S YourServer -b -i FastWrappers-TSQL.trust.sql
 SqlPackage /Action:Publish /SourceFile:FastWrappers-TSQL.dacpac /TargetServerName:YourServer /TargetDatabaseName:FastWrappers-TSQL /TargetTrustServerCertificate:True /p:IncludeCompositeObjects=True
-```
-
-⚠️ This deployment sets `TRUSTWORTHY ON` on the database: SQL Server needs it to create an assembly that it does not trust yet. Once the hash is trusted ([Option 1](#option-1-using-sp_add_trusted_assembly-recommended-for-production)), set it back:
-```sql
-ALTER DATABASE [FastWrappers-TSQL] SET TRUSTWORTHY OFF;
 ```
 
 ### Upgrading
 
 - **With the .sql script**: run the new script on the server. The existing database is kept, the assembly, the procedures and the function are recreated, and the hash of the previous assembly is removed from `sys.trusted_assemblies`.
-- **With the .bak file**: restore the new backup with `REPLACE`, then remove the previous hash and trust the new one (see the note in [Option 1](#option-1-using-sp_add_trusted_assembly-recommended-for-production)).
+- **With the .bak file**: restore the new backup with `REPLACE`, then run the `FastWrappers-TSQL.trust.sql` of the new version. It also removes the hashes of the previous versions.
+- **With the .dacpac**: run the `FastWrappers-TSQL.trust.sql` of the new version, then deploy. The hash of the version being replaced is kept until the next run of the script.
 
-⚠️ **Upgrading from 1.2.x**: no parameter was renamed or removed. Three behaviors change:
+⚠️ **`TRUSTWORTHY` is turned off** (from 1.3.0) when a previous installation left it `ON`: the `.dacpac` used to set it, and this README used to propose it for development servers. If you added objects of your own to this database that rely on it, check them before upgrading.
+
+⚠️ **Upgrading from 1.2.x**: no parameter was renamed or removed. Three behaviors of the procedures change:
 - **Double quotes** in a value reach FastTransfer and FastBCP as they are written (`SELECT * FROM "dbo"."orders"`). Before, they were lost unless doubled: remove the workaround (`""dbo"".""orders""`) from your calls.
 - A `@query`, `@dataDrivenQuery` or `@license` of 4000 characters or more is **refused**. SQL Server used to cut it without an error, and the cut query was run. Put a long query in a file and use `@fileInput` (`@inputFile` with FastBCP).
 - When the call is **cancelled** (stop in SSMS, client timeout, `KILL`), the FastTransfer or FastBCP process is stopped too. It used to go on in the background.
@@ -93,85 +95,36 @@ ALTER DATABASE [FastWrappers-TSQL] SET TRUSTWORTHY OFF;
 
 ⚠️ **Upgrading from 1.0.x installed with the .sql script**: the FastBCP parameters are now the same as in the `.bak` and in this README. Rename `@fastBcpDir` → `@fastBCPDir`, `@sourceConnectStringEnc` → `@sourceconnectStringSecure`, `@sourcepasswordEnc` → `@sourcepasswordSecure` and `@trusted` → `@isTrusted` in your calls. The FastBCP formatting parameters (`@delimiter`, `@dateformat`, `@encoding`, `@decimalSeparator`, `@boolformat`) now default to `NULL`, so FastBCP's own defaults apply.
 
-### Post-Installation Configuration
+### Trusting the assembly
 
-After restoring the database (especially from .bak), you **must** configure CLR integration. Two options are available depending on your environment:
+The `.sql` script trusts the assembly itself: nothing to do. With the `.bak` or the `.dacpac`, run `FastWrappers-TSQL.trust.sql`, from the same release, as `sysadmin`. It can be run again. It:
+- enables CLR integration
+- adds the hash of the assembly of this release to `sys.trusted_assemblies` (`sp_add_trusted_assembly`), and removes the hashes of the previous versions
+- sets `TRUSTWORTHY` to `OFF` on the database if it was `ON`
 
-#### Option 1: Using sp_add_trusted_assembly (Recommended for Production) 
+Only this exact assembly is trusted, so the script of each new version must be run.
 
-This approach is **more secure** as it keeps TRUSTWORTHY OFF and doesn't require changing the database owner:
+#### Trusting the publisher instead (optional)
 
-```sql
--- Enable CLR integration
-EXEC sp_configure 'show advanced options', 1;
-RECONFIGURE;
-GO
+As the assembly is signed, SQL Server can trust the certificate that signs it. Set `@TrustPublisher = 1` at the top of `FastWrappers-TSQL.trust.sql`: the script creates the certificate (public part) and a login made from it in `master`, and grants `UNSAFE ASSEMBLY` to this login, which cannot connect.
 
-EXEC sp_configure 'clr enabled', 1;
-RECONFIGURE;
-GO
+| | Hash (default) | Publisher certificate |
+|---|---|---|
+| What is trusted | This assembly only | Every assembly signed by Architecture & Performance |
+| New version | Run the script of the new version | Nothing to do, until the certificate is renewed |
 
--- Extract the assembly hash and add it to trusted assemblies
-USE [FastWrappers-TSQL];
-GO
+Keep the hash unless you upgrade many servers with the `.bak` or the `.dacpac`.
 
-DECLARE @hash VARBINARY(64);
+⚠️ Do not grant `UNSAFE ASSEMBLY` from the **strong name key** of the assembly (`CREATE ASYMMETRIC KEY`): this key is public, in this repository. Anyone could sign an assembly with it.
 
-SELECT @hash = HASHBYTES('SHA2_512', content)
-FROM sys.assembly_files
-WHERE assembly_id = (
-    SELECT assembly_id 
-    FROM sys.assemblies 
-    WHERE name = 'FastWrappers_TSQL'
-);
-
-IF NOT EXISTS (SELECT 1 FROM sys.trusted_assemblies WHERE [hash] = @hash)
-    EXEC sys.sp_add_trusted_assembly 
-        @hash = @hash,
-        @description = N'FastWrappers_TSQL Assembly v1.3.0';
-GO
+To check the signature of an installed assembly, save it to a file and read its properties:
+```powershell
+$c = New-Object System.Data.SqlClient.SqlConnection 'Server=YourServer;Database=FastWrappers-TSQL;Integrated Security=True;TrustServerCertificate=True'
+$c.Open(); $q = $c.CreateCommand()
+$q.CommandText = "SELECT content FROM sys.assembly_files WHERE name LIKE '%FastWrappers_TSQL%' AND file_id = 1"
+[IO.File]::WriteAllBytes("$env:TEMP\FastWrappers_TSQL.dll", $q.ExecuteScalar()); $c.Close()
+Get-AuthenticodeSignature "$env:TEMP\FastWrappers_TSQL.dll" | Format-List Status, SignerCertificate
 ```
-
-**Advantages:**
-- ✅ TRUSTWORTHY remains OFF (more secure)
-- ✅ No need to change database owner
-- ✅ Only this specific assembly is trusted
-
-**Note:** The assembly hash changes with each release. When upgrading, remove the old hash and add the new one:
-```sql
--- List the trusted hashes
-SELECT [hash], [description], create_date FROM sys.trusted_assemblies;
--- Remove old version
-EXEC sys.sp_drop_trusted_assembly @hash = <old_hash>;
--- Then run the sp_add_trusted_assembly script above
-```
-
-#### Option 2: Using TRUSTWORTHY ON (Quick Setup for Dev/Test)
-
-This approach is simpler but **less secure**. Use only for development/testing environments:
-
-```sql
--- Enable TRUSTWORTHY for signed UNSAFE assemblies
-ALTER DATABASE [FastWrappers-TSQL] SET TRUSTWORTHY ON;
-GO
-
--- Enable CLR integration
-EXEC sp_configure 'show advanced options', 1;
-RECONFIGURE;
-GO
-
-EXEC sp_configure 'clr enabled', 1;
-RECONFIGURE;
-GO
-
--- Set database owner to 'sa' (required for signed UNSAFE assemblies)
-USE [FastWrappers-TSQL];
-GO
-EXEC sp_changedbowner 'sa';
-GO
-```
-
-**Important:** With this method, the `sp_changedbowner 'sa'` command is **critical**. Without it, you will encounter error 0x80FC80F1 when trying to execute the stored procedures.
 
 ### Binaries and permissions
 
