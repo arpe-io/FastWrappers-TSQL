@@ -43,7 +43,24 @@
         SHA-256 <code class="hash">@SQL_SHA256@</code>
       </p>
       <div class="sample">
-<pre class="oneline"><code>EXEC dbo.xp_RunFastTransfer_secure @fastTransferDir = 'D:\FastTransfer', @sourceConnectionType = 'adbc_oracle', @sourceServer = 'oraserver:1521/ORCLPDB1', @sourceUser = 'TPCH', @sourcePasswordSecure = '{secret:file:ora_tpch}', @sourceDatabase = 'ORCLPDB1', @sourceSchema = 'TPCH', @sourceTable = 'ORDERS', @targetConnectionType = 'adbc_mssql', @targetServer = 'localhost', @isTargetTrusted = 1, @targetDatabase = 'dwh', @targetSchema = 'dbo', @targetTable = 'orders', @loadMode = 'Create', @method = 'Physical', @degree = 12;</code></pre>
+<pre><code>EXEC dbo.xp_RunFastTransfer_secure
+     @fastTransferDir = 'D:\FastTransfer',
+     @sourceConnectionType = 'adbc_oracle',
+     @sourceServer = 'oraserver:1521/ORCLPDB1',
+     @sourceUser = 'TPCH',
+     @sourcePasswordSecure = '{secret:file:ora_tpch}',
+     @sourceDatabase = 'ORCLPDB1',
+     @sourceSchema = 'TPCH',
+     @sourceTable = 'ORDERS',
+     @targetConnectionType = 'adbc_mssql',
+     @targetServer = 'localhost',
+     @isTargetTrusted = 1,
+     @targetDatabase = 'dwh',
+     @targetSchema = 'dbo',
+     @targetTable = 'orders',
+     @loadMode = 'Create',
+     @method = 'Physical',
+     @degree = 12;</code></pre>
         <div class="table-scroll">
           <table>
             <thead><tr><th>targetTable</th><th>TotalRows</th><th>TotalColumns</th><th>TotalCells</th><th>TotalTimeMs</th><th>Status</th></tr></thead>
