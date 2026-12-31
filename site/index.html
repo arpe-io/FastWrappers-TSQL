@@ -34,23 +34,16 @@
         files and backups, export to Parquet or CSV. In a script, a procedure or a SQL Server Agent job.
       </p>
       <div class="actions">
-        <a class="btn primary" href="download/FastWrappers-TSQL.sql" download>Download FastWrappers-TSQL @VERSION@</a>
+        <a class="btn primary" href="download/@SQL_FILE@" download>Download FastWrappers-TSQL @VERSION@</a>
         <a class="btn" href="install.html">Installation guide</a>
       </div>
       <p class="note download">
-        <code>FastWrappers-TSQL.sql</code> · @SQL_SIZE@ · one script to run, SQL Server 2017 or later
+        <code>@SQL_FILE@</code> · @SQL_SIZE@ · one script to run, SQL Server 2017 or later
         (<code>.bak</code> and <code>.dacpac</code>: <a href="install.html#files">Install</a>)<br>
         SHA-256 <code class="hash">@SQL_SHA256@</code>
       </p>
       <div class="sample">
-<pre><code>EXEC dbo.xp_RunFastTransfer_secure
-     @fastTransferDir = 'D:\FastTransfer',
-     @sourceConnectionType = 'oraodp',  @sourceServer = 'oraserver:1521/ORCLPDB1',
-     @sourceUser = 'TPCH',              @sourcePasswordSecure = '{secret:file:ora_tpch}',
-     @sourceDatabase = 'ORCLPDB1',      @sourceSchema = 'TPCH',  @sourceTable = 'ORDERS',
-     @targetConnectionType = 'msbulk',  @targetServer = 'localhost',  @isTargetTrusted = 1,
-     @targetDatabase = 'dwh',           @targetSchema = 'dbo',   @targetTable = 'orders',
-     @loadMode = 'Create',  @method = 'Physical',  @degree = 12;</code></pre>
+<pre class="oneline"><code>EXEC dbo.xp_RunFastTransfer_secure @fastTransferDir = 'D:\FastTransfer', @sourceConnectionType = 'adbc_oracle', @sourceServer = 'oraserver:1521/ORCLPDB1', @sourceUser = 'TPCH', @sourcePasswordSecure = '{secret:file:ora_tpch}', @sourceDatabase = 'ORCLPDB1', @sourceSchema = 'TPCH', @sourceTable = 'ORDERS', @targetConnectionType = 'adbc_mssql', @targetServer = 'localhost', @isTargetTrusted = 1, @targetDatabase = 'dwh', @targetSchema = 'dbo', @targetTable = 'orders', @loadMode = 'Create', @method = 'Physical', @degree = 12;</code></pre>
         <div class="table-scroll">
           <table>
             <thead><tr><th>targetTable</th><th>TotalRows</th><th>TotalColumns</th><th>TotalCells</th><th>TotalTimeMs</th><th>Status</th></tr></thead>
@@ -81,8 +74,8 @@
           </div>
           <div class="card">
             <h3>Files and backups as sources</h3>
-            <p>CSV, JSON and Parquet files through DuckDB. Tables read straight from SQL Server backups, at a point in
-              time if needed, and from Oracle RMAN backup sets, without restoring them.</p>
+            <p>CSV, JSON and Parquet files through DuckDB. Tables read straight from SQL Server backups and Oracle
+              RMAN backup sets, without restoring them: as they are, at a point in time, or only the deleted rows.</p>
             <span class="where"><a href="usage.html#backup">Examples</a></span>
           </div>
         </div>

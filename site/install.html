@@ -41,6 +41,7 @@
           <li>FastWrappers-TSQL @VERSION@ is validated with <b>FastTransfer @FASTTRANSFER@</b> and <b>FastBCP @FASTBCP@</b>.</li>
           <li>The programs run under the <b>SQL Server service account</b> (such as <code>NT Service\MSSQLSERVER</code>): it
             needs to read and execute them, read the license and the source files, and write to the export directories.</li>
+          <li>The <code>adbc_*</code> connection types and the backups need a license with the <b>ADBC driver block</b>.</li>
         </ul>
 
         <h2 id="files" class="next">2. Install the procedures</h2>
@@ -49,20 +50,20 @@
           <table>
             <thead><tr><th>FastWrappers-TSQL @VERSION@</th><th>File</th><th>SQL Server</th><th>Size</th><th>SHA-256</th></tr></thead>
             <tbody>
-              <tr><td><b>Script</b>: installs or upgrades</td><td><a href="download/FastWrappers-TSQL.sql" download>FastWrappers-TSQL.sql</a></td><td>2017+</td><td class="nowrap">@SQL_SIZE@</td><td class="sha"><code>@SQL_SHA256@</code></td></tr>
+              <tr><td><b>Script</b>: installs or upgrades</td><td><a href="download/@SQL_FILE@" download>@SQL_FILE@</a></td><td>2017+</td><td class="nowrap">@SQL_SIZE@</td><td class="sha"><code>@SQL_SHA256@</code></td></tr>
               <tr><td><b>Backup</b> of the database</td><td><a href="download/FastWrappers-TSQL.bak" download>FastWrappers-TSQL.bak</a></td><td>2019+</td><td class="nowrap">@BAK_SIZE@</td><td class="sha"><code>@BAK_SHA256@</code></td></tr>
               <tr><td><b>Data-tier package</b></td><td><a href="download/FastWrappers-TSQL.dacpac" download>FastWrappers-TSQL.dacpac</a></td><td>2017+</td><td class="nowrap">@DACPAC_SIZE@</td><td class="sha"><code>@DACPAC_SHA256@</code></td></tr>
-              <tr><td><b>Trust script</b>, for the backup and the package</td><td><a href="download/FastWrappers-TSQL.trust.sql" download>FastWrappers-TSQL.trust.sql</a></td><td>2017+</td><td class="nowrap">@TRUST_SIZE@</td><td class="sha"><code>@TRUST_SHA256@</code></td></tr>
+              <tr><td><b>Trust script</b>, for the backup and the package</td><td><a href="download/@TRUST_FILE@" download>@TRUST_FILE@</a></td><td>2017+</td><td class="nowrap">@TRUST_SIZE@</td><td class="sha"><code>@TRUST_SHA256@</code></td></tr>
             </tbody>
           </table>
         </div>
-        <p class="note">To check a file: <code>Get-FileHash .\FastWrappers-TSQL.sql</code> in PowerShell gives its SHA-256
+        <p class="note">To check a file: <code>Get-FileHash .\@SQL_FILE@</code> in PowerShell gives its SHA-256
           (in capitals). The values are also in <a href="download/SHA256SUMS">SHA256SUMS</a>. Previous versions are on
           <a href="https://github.com/arpe-io/FastWrappers-TSQL/releases">GitHub</a>.</p>
 
         <h3 id="script">With the script</h3>
         <p>Run it as <code>sysadmin</code>, in SSMS or with <code>sqlcmd</code>:</p>
-<pre><code>sqlcmd -S YourServer -b -i FastWrappers-TSQL.sql</code></pre>
+<pre><code>sqlcmd -S YourServer -b -i @SQL_FILE@</code></pre>
         <p>It creates the <code>FastWrappers-TSQL</code> database, enables CLR, trusts the assembly by its hash, and creates
           the procedures and the roles.</p>
 
@@ -72,11 +73,11 @@
 FROM DISK = 'C:\path\to\FastWrappers-TSQL.bak'
 WITH MOVE 'FastWrappers-TSQL' TO 'C:\path\to\FastWrappers-TSQL.mdf',
      MOVE 'FastWrappers-TSQL_log' TO 'C:\path\to\FastWrappers-TSQL_log.ldf';</code></pre>
-<pre><code>sqlcmd -S YourServer -b -i FastWrappers-TSQL.trust.sql</code></pre>
+<pre><code>sqlcmd -S YourServer -b -i @TRUST_FILE@</code></pre>
 
         <h3 id="dacpac">With the data-tier package</h3>
         <p>Run the trust script <b>first</b>: without it, the deployment fails with error 10327.</p>
-<pre><code>sqlcmd -S YourServer -b -i FastWrappers-TSQL.trust.sql
+<pre><code>sqlcmd -S YourServer -b -i @TRUST_FILE@
 SqlPackage /Action:Publish /SourceFile:FastWrappers-TSQL.dacpac /TargetServerName:YourServer `
   /TargetDatabaseName:FastWrappers-TSQL /TargetTrustServerCertificate:True /p:IncludeCompositeObjects=True</code></pre>
 
