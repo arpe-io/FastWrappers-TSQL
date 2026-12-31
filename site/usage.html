@@ -38,6 +38,7 @@
           <li><a href="#parallel">Parallelism</a></li>
           <li><a href="#files">Import files</a></li>
           <li><a href="#backup">Read a backup</a></li>
+          <li><a href="#deletes">Deleted rows</a></li>
           <li><a href="#export">Export</a></li>
           <li><a href="#results">Results and errors</a></li>
           <li><a href="#problems">Problems</a></li>
@@ -47,13 +48,13 @@
         <p>Between two SQL Server instances, with the account of the service, in 8 streams:</p>
 <pre><code>EXEC dbo.xp_RunFastTransfer_secure
      @fastTransferDir = 'D:\FastTransfer',
-     @sourceConnectionType = 'mssql',
+     @sourceConnectionType = 'adbc_mssql',
      @sourceServer = 'SRV1',
      @isSourceTrusted = 1,
      @sourceDatabase = 'sales',
      @sourceSchema = 'dbo',
      @sourceTable = 'orders',
-     @targetConnectionType = 'msbulk',
+     @targetConnectionType = 'adbc_mssql',
      @targetServer = 'SRV2\DWH',
      @isTargetTrusted = 1,
      @targetDatabase = 'staging',
@@ -63,6 +64,11 @@
      @method = 'RangeId',
      @distributeKeyColumn = 'order_id',
      @degree = 8;</code></pre>
+        <p>For another database, change the connection type: <code>adbc_mssql</code>, <code>adbc_pgsql</code>,
+          <code>adbc_oracle</code>, <code>adbc_db2</code>, <code>adbc_teradata</code>, <code>adbc_netezza</code> or
+          <code>adbc_informix</code>. These ADBC drivers are inside FastTransfer, and work as a pair: <code>adbc_*</code> on
+          the source <b>and</b> on the target. MySQL, SAP HANA, ClickHouse and DuckDB have
+          <a href="https://github.com/arpe-io/FastWrappers-TSQL#available-stored-procedures">native types</a>.</p>
         <div class="table-scroll">
           <table>
             <thead><tr><th><code>@loadMode</code></th><th>The target table</th></tr></thead>
@@ -117,7 +123,8 @@ DECLARE @pwd nvarchar(4000) = dbo.EncryptString('YourPassword');
         <p><code>@degree</code> is the number of streams: <code>0</code> for all the cores, <code>-2</code> for half of them.</p>
 
         <h2 id="files" class="next">Import files</h2>
-        <p>DuckDB reads CSV, JSON and Parquet files. <code>@inferDataType = 'best'</code> chooses the column types from the data:</p>
+        <p>DuckDB reads CSV, JSON and Parquet files. <code>@inferDataType = 'best'</code> chooses the column types from the data.
+          Files load through a native target type, here <code>msbulk</code>:</p>
 <pre><code>EXEC dbo.xp_RunFastTransfer_secure
      @fastTransferDir = 'D:\FastTransfer',
      @sourceConnectionType = 'duckdbstream',
@@ -133,30 +140,105 @@ DECLARE @pwd nvarchar(4000) = dbo.EncryptString('YourPassword');
      @inferDataType = 'best';</code></pre>
 
         <h2 id="backup" class="next">Read a table from a backup</h2>
-        <p>Without restoring it, here as it was at 10:15. The target must be an <code>adbc_*</code> type, and the license
-          must hold the ADBC driver block:</p>
+        <p>Without restoring it. <code>@sourceServer</code> is the directory, <code>@sourceDatabase</code> the names of the
+          files. The target must be an <code>adbc_*</code> type. From a full backup:</p>
 <pre><code>EXEC dbo.xp_RunFastTransfer_secure
      @fastTransferDir = 'D:\FastTransfer',
      @sourceConnectionType = 'backup_mssql',
-     @sourceServer = 'D:\Backups\MSSQL',                 -- directory
-     @sourceDatabase = 'erp_full.bak;erp_log_*.trn',      -- files
-     @query = 'SELECT * FROM dbo.orders ASOF(ts:2026-12-07T10:15:00)',
+     @sourceServer = 'D:\Backups\MSSQL',
+     @sourceDatabase = 'erp_full.bak',
+     @sourceSchema = 'dbo',
+     @sourceTable = 'orders',
      @targetConnectionType = 'adbc_mssql',
      @targetServer = 'localhost',
      @isTargetTrusted = 1,
      @targetDatabase = 'staging',
      @targetSchema = 'dbo',
-     @targetTable = 'orders_20261207',
+     @targetTable = 'orders',
      @loadMode = 'Create',
      @method = 'Physical',
      @degree = 8;</code></pre>
+        <p>For a more recent state, add the files that follow the full backup, separated by <code>;</code>. The table is read
+          as of the last one:</p>
+<pre><code>     @sourceDatabase = 'erp_full.bak;erp_diff.bak',             -- with a differential
+     @sourceDatabase = 'erp_full.bak;erp_log_*.trn',            -- with the log backups</code></pre>
+        <p>An Oracle RMAN backup is read the same way, with <code>backup_rman</code>:</p>
+<pre><code>     @sourceConnectionType = 'backup_rman',
+     @sourceServer = 'D:\Backups\RMAN',
+     @sourceDatabase = 'l0/*;l1/*',                             -- level 0, then the incrementals
+     @sourceSchema = 'ERP',
+     @sourceTable = 'ORDERS',</code></pre>
+
+        <h3 id="asof">At a point in time</h3>
+        <p>To read a SQL Server table as it was at 10:15, give the log backups and replace the schema and the table with a
+          query that ends with <code>ASOF</code>:</p>
+<pre><code>     @sourceDatabase = 'erp_full.bak;erp_log_*.trn',
+     @query = 'SELECT * FROM dbo.orders ASOF(ts:2026-12-07T10:15:00)',</code></pre>
+
+        <h2 id="deletes" class="next">Load only the deleted rows</h2>
+        <p>With FastTransfer 1.3, <code>CHANGES</code> reads the changes of a table in the log backups. With
+          <code>MODE:deletes_only</code>, only the deletes, here all those since the full backup, into
+          <code>orders_deletes</code>:</p>
+<pre><code>EXEC dbo.xp_RunFastTransfer_secure
+     @fastTransferDir = 'D:\FastTransfer',
+     @sourceConnectionType = 'backup_mssql',
+     @sourceServer = 'D:\Backups\MSSQL',
+     @sourceDatabase = 'erp_full.bak;erp_log_*.trn',
+     @query = 'SELECT * FROM dbo.orders CHANGES(MODE:deletes_only)',
+     @targetConnectionType = 'adbc_mssql',
+     @targetServer = 'localhost',
+     @isTargetTrusted = 1,
+     @targetDatabase = 'staging',
+     @targetSchema = 'dbo',
+     @targetTable = 'orders_deletes',
+     @loadMode = 'Create',
+     @method = 'Physical',
+     @degree = 8;</code></pre>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>__action</th><th>__commit_lsn</th><th>__lsn</th><th>__commit_time</th><th>order_id</th></tr></thead>
+            <tbody><tr><td>D</td><td>0000002C:000005D1:0036</td><td>0000002C:000005D1:0003</td><td>2026-12-31 10:11:23.977</td><td>1</td></tr></tbody>
+          </table>
+        </div>
+        <ul class="checks" style="margin-top: 16px">
+          <li>The table needs a <b>primary key</b>: its columns are the only ones returned for a deleted row.</li>
+          <li>The database must be in the <b>FULL</b> recovery model. Nothing else to turn on, not even Change Data Capture.</li>
+          <li class="no">A <code>TRUNCATE</code> or a <code>DROP</code> is not a delete: the changes end there, without an error.</li>
+        </ul>
+
+        <h3>Then only the new deletes</h3>
+        <p>Start from the last commit already loaded, and append. The lower bound is excluded, so no delete is loaded twice.
+          While <code>orders_deletes</code> is empty, use the first example:</p>
+<pre><code>DECLARE @query nvarchar(4000) = CONCAT(
+    'SELECT * FROM dbo.orders CHANGES(FROMLSN:',
+    (SELECT MAX(__commit_lsn) FROM staging.dbo.orders_deletes),
+    ', MODE:deletes_only)');
+
+EXEC dbo.xp_RunFastTransfer_secure
+     @fastTransferDir = 'D:\FastTransfer',
+     @sourceConnectionType = 'backup_mssql',
+     @sourceServer = 'D:\Backups\MSSQL',
+     @sourceDatabase = 'erp_full.bak;erp_log_*.trn',
+     @query = @query,
+     @targetConnectionType = 'adbc_mssql',
+     @targetServer = 'localhost',
+     @isTargetTrusted = 1,
+     @targetDatabase = 'staging',
+     @targetSchema = 'dbo',
+     @targetTable = 'orders_deletes',
+     @loadMode = 'Append',
+     @method = 'Physical',
+     @degree = 8;</code></pre>
+        <p>For Oracle, use <code>backup_rman</code> with the backups of the archived logs:
+          <code>CHANGES(FROMSCN:2326515, MODE:deletes_only)</code>. The inserts and updates can be read too, with other
+          prerequisites: see <a href="https://fasttransfer-docs.arpe.io/latest/documentation/cli/backup_sources#changes">the changes of a table</a>.</p>
 
         <h2 id="export" class="next">Export to files</h2>
         <p>The extension of <code>@outputFile</code> sets the format. With a parallel method, one file per stream, or a
           single one with <code>@mergeDistributedFile = 1</code>:</p>
 <pre><code>EXEC dbo.xp_RunFastBCP_secure
      @fastBCPDir = 'D:\FastBCP',
-     @connectionType = 'mssql',
+     @connectionType = 'adbc_mssql',
      @sourceserver = 'localhost',
      @isTrusted = 1,
      @sourcedatabase = 'sales',
@@ -167,6 +249,8 @@ DECLARE @pwd nvarchar(4000) = dbo.EncryptString('YourPassword');
      @method = 'Ntile',
      @distributeKeyColumn = 'order_id',
      @degree = 8;</code></pre>
+        <p>The <code>adbc_*</code> types write Parquet only. For the other formats, use a native type:
+          <code>mssql</code>, <code>pgcopy</code>, <code>oraodp</code>...</p>
         <p>For CSV, also see <code>@delimiter</code>, <code>@usequotes</code>, <code>@decimalSeparator</code>,
           <code>@dateformat</code> and <code>@encoding</code>. For a cloud directory, <code>@cloudprofile</code>.</p>
 

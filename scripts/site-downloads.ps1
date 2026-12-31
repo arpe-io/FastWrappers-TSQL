@@ -5,7 +5,9 @@
   Downloads the packages and SHA256SUMS of the release into <Site>\download, checks each file against SHA256SUMS and
   against -MaxBytes (GitHub Pages is not meant for large files), then fills the placeholders of the HTML pages:
     @VERSION@, @FASTTRANSFER@, @FASTBCP@ (versions validated, read in Properties/AssemblyInfo.cs of the release),
-    @SQL_SIZE@, @SQL_SHA256@, and the same for BAK, DACPAC and TRUST.
+    @SQL_FILE@, @SQL_SIZE@, @SQL_SHA256@, and the same for BAK, DACPAC and TRUST.
+  On the site, the two .sql have the version in their name: FastWrappers-TSQL-1.3.0.sql. SHA256SUMS is written again
+  with the names of the site.
   Fails, and the site is not deployed, when a file is missing, too large, does not match, or a placeholder is left.
 .EXAMPLE
   .\scripts\site-downloads.ps1 -Site _site -Tag v1.3.0
@@ -46,6 +48,7 @@ foreach ($product in 'FastTransfer', 'FastBCP') {
     if ($assemblyInfo -notmatch "\b$product = `"([\d.]+)`"") { throw "The validated version of $product is not in AssemblyInfo.cs." }
     $values[$product.ToUpperInvariant()] = $Matches[1]
 }
+$siteSums = @()
 foreach ($key in $files.Keys) {
     $name = $files[$key]
     $path = Join-Path $download $name
@@ -54,10 +57,17 @@ foreach ($key in $files.Keys) {
     if ($length -gt $MaxBytes) { throw "$name is $(Format-Size $length), more than $(Format-Size $MaxBytes): it is not put on the site." }
     $hash = (Get-FileHash $path -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($sums[$name] -ne $hash) { throw "$name does not match the SHA256SUMS of $Tag." }
+    if ($name -like '*.sql') {
+        $name = $name -replace '^FastWrappers-TSQL', "FastWrappers-TSQL-$($values.VERSION)"
+        Move-Item $path (Join-Path $download $name) -Force
+    }
+    $siteSums += "$hash  $name"
+    $values["${key}_FILE"] = $name
     $values["${key}_SIZE"] = Format-Size $length
     $values["${key}_SHA256"] = $hash
     Write-Host "$name  $(Format-Size $length)  $hash"
 }
+[IO.File]::WriteAllText((Join-Path (Resolve-Path $download) 'SHA256SUMS'), ($siteSums -join "`n") + "`n")
 
 foreach ($page in Get-ChildItem $Site -Filter *.html) {
     $html = [IO.File]::ReadAllText($page.FullName)
