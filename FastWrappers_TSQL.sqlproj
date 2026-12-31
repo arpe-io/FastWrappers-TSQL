@@ -33,7 +33,7 @@
     <GenerateCreateScript>True</GenerateCreateScript>
     <DacDescription>procedures de wrapping pour FastTransfer et FastBCP</DacDescription>
     <TargetFrameworkProfile />
-    <DacVersion>1.2.0.0</DacVersion>
+    <DacVersion>1.3.0.0</DacVersion>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
     <OutputPath>bin\Release\</OutputPath>
@@ -81,6 +81,7 @@
     <Compile Include="FastTransferWrapper_SP.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="KeyProvider.cs" />
+    <Compile Include="CliRunner.cs" />
     <Compile Include="FastBCPWrapper_SP.cs.cs" />
   </ItemGroup>
   <ItemGroup>

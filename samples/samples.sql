@@ -1,4 +1,4 @@
--- Samples for FastWrappers-TSQL 1.2.0 (validated with FastTransfer 0.18.2 and FastBCP 1.6.7)
+-- Samples for FastWrappers-TSQL 1.3.0 (validated with FastTransfer 1.3.0 and FastBCP 1.9.0)
 -- Run them one at a time.
 
 -- use SELECT [dbo].[EncryptString]('<YourPassWordToEncrypt>') to get the encrypted password
@@ -48,6 +48,51 @@ EXEC dbo.xp_RunFastTransfer_secure
 	@targetTable = 'orders_3',
 	@loadmode = 'Truncate',
 	@runId = 'test_CSV_to_MSSQL',
+	@license = 'D:\FastTransfer\latest\FastTransfer.lic'
+GO
+
+-- Create and load a table with the ADBC drivers (adbc_* on both ends)
+EXEC dbo.xp_RunFastTransfer_secure
+	@fastTransferDir = 'D:\FastTransfer\latest',
+	@sourceConnectionType = 'adbc_mssql',
+	@sourceServer = 'localhost\SS2025',
+	@isSourceTrusted = 1,
+	@sourceDatabase = 'tpch_test',
+	@sourceSchema = 'dbo',
+	@sourceTable = 'orders',
+	@targetConnectionType = 'adbc_mssql',
+	@targetServer = 'localhost\SS2025',
+	@isTargetTrusted = 1,
+	@targetDatabase = 'tpch_test',
+	@targetSchema = 'dbo',
+	@targetTable = 'orders_adbc',
+	@loadmode = 'Create',
+	@method = 'RangeId',
+	@distributeKeyColumn = 'o_orderkey',
+	@degree = 8,
+	@runId = 'test_ADBC_Create',
+	@license = 'D:\FastTransfer\latest\FastTransfer.lic'
+GO
+
+-- Load a table straight from a SQL Server backup, without restoring it (adbc_* target only)
+-- @sourceServer = directory of the backups, @sourceDatabase = names or patterns of the files
+EXEC dbo.xp_RunFastTransfer_secure
+	@fastTransferDir = 'D:\FastTransfer\latest',
+	@sourceConnectionType = 'backup_mssql',
+	@sourceServer = 'D:\Backups\MSSQL',
+	@sourceDatabase = 'tpch_full.bak',
+	@sourceSchema = 'dbo',
+	@sourceTable = 'orders',
+	@targetConnectionType = 'adbc_mssql',
+	@targetServer = 'localhost\SS2025',
+	@isTargetTrusted = 1,
+	@targetDatabase = 'tpch_test',
+	@targetSchema = 'dbo',
+	@targetTable = 'orders_from_backup',
+	@loadmode = 'Create',
+	@method = 'Physical',
+	@degree = 8,
+	@runId = 'test_Backup_to_MSSQL',
 	@license = 'D:\FastTransfer\latest\FastTransfer.lic'
 GO
 

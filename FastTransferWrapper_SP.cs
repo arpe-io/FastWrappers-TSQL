@@ -6,7 +6,6 @@ namespace FastWrapper
 	using System;
 	using System.Data;
 	using System.Data.SqlTypes;
-	using System.Diagnostics;
 	using System.IO;
 
 	public static class FastTransferCLR
@@ -86,44 +85,22 @@ namespace FastWrapper
 
 			// 8) License (optional, can be null or empty if not required
 			SqlString license,
-			SqlString loglevel
+			SqlString loglevel,
+
+			// 9) Target table creation (loadMode = Create, FastTransfer >= 1.1)
+			SqlString inferDataType
 
 		)
 		{
+			CliRunner.CheckNotTruncated(query, "query", "put the query in a file and use fileInput");
+			CliRunner.CheckNotTruncated(dataDrivenQuery, "dataDrivenQuery", "use a view or a table");
+			CliRunner.CheckNotTruncated(license, "license", "use the path or the URL of the license file");
 
-
-
-			
-			//Déchiffrer systématiquement les valeurs sensibles s'il y en a 
-
-
-
-
-			string sourceConnectString = null;
-			if (!(sourceConnectStringSecure.IsNull))
-			{
-				sourceConnectString = KeyProvider.AesDecrypt((string)sourceConnectStringSecure);
-			}
-
-			string sourcePassword = null;
-			if (!(sourcePasswordSecure.IsNull))
-			{
-				sourcePassword = KeyProvider.AesDecrypt((string)sourcePasswordSecure);
-			}
-
-			string targetConnectString = null;
-			if (!(targetConnectStringSecure.IsNull))
-			{
-				targetConnectString = KeyProvider.AesDecrypt((string)targetConnectStringSecure);
-			}
-
-			string targetPassword = null;
-			if (!(targetPasswordSecure.IsNull))
-			{
-				targetPassword = KeyProvider.AesDecrypt((string)targetPasswordSecure);
-			}
-
-			// use try catch to manage error and cancellation from client
+			// Decrypt the sensitive values (a secret reference {secret:<store>:<path>} is passed as is)
+			string sourceConnectString = CliRunner.DecryptSecure(sourceConnectStringSecure.IsNull ? null : sourceConnectStringSecure.Value, "sourceConnectStringSecure");
+			string sourcePassword = CliRunner.DecryptSecure(sourcePasswordSecure.IsNull ? null : sourcePasswordSecure.Value, "sourcePasswordSecure");
+			string targetConnectString = CliRunner.DecryptSecure(targetConnectStringSecure.IsNull ? null : targetConnectStringSecure.Value, "targetConnectStringSecure");
+			string targetPassword = CliRunner.DecryptSecure(targetPasswordSecure.IsNull ? null : targetPasswordSecure.Value, "targetPasswordSecure");
 
 			RunFastTransferInternal(
 			fastTransferDir,
@@ -162,26 +139,27 @@ namespace FastWrapper
 			debug,
 			noBanner,
 			license,
-			loglevel
+			loglevel,
+			inferDataType
 			);
 		}
 
 		private static void RunFastTransferInternal(
 		SqlString fastTransferDir,		// 1) FastTransfer Binary Directory/Path e.g. ".\" or "C:\\tools\\MyFastTransfer" or "./fasttransfer"
-		SqlString sourceConnectionType, // must be one of [clickhouse, duckdb, duckdbstream, hana, mssql, mysql, nzsql, odbc, oledb, oraodp, pgcopy, pgsql, teradata]
+		SqlString sourceConnectionType, // see validSourceTypes
 		SqlString sourceConnectString,	// if provided, we skip server/user/password/etc.
-		SqlString sourceServer,			// e.g. "Host", "Host:Port", "Host\\Instance", "Host:Port/TNSService"
+		SqlString sourceServer,			// e.g. "Host", "Host:Port", "Host\\Instance", "Host:Port/TNSService". backup_mssql, backup_rman : directory of the backup files
 		SqlString sourceDSN,            // optional DSN name, if using ODBC
 		SqlString sourceProvider,       // optional, for OLEDB only
 		SqlBoolean isSourceTrusted,
-		SqlString sourceUser,
-		SqlString sourcePassword,
-		SqlString sourceDatabase,
+		SqlString sourceUser,           // backup_mssql : private key file of an encrypted backup
+		SqlString sourcePassword,       // backup_mssql : password of the private key file
+		SqlString sourceDatabase,       // backup_mssql, backup_rman : names or patterns of the backup files, separated by ;
 		SqlString fileInput,            // e.g. "C:\\path\\to\\file.sql"
 		SqlString query,                // e.g. "SELECT * FROM table"
-		SqlString sourceSchema,         // e.g. "dbo" . Required for some parallel methods (RowId, Ctid, Ntile, RangeId)
-		SqlString sourceTable,          // e.g. "MyTable" . Required for some parallel methods (RowId, Ctid, Ntile, RangeId)
-		SqlString targetConnectionType, // must be one of [clickhousebulk, duckdb, hanabulk, msbulk, mysqlbulk, nzbulk, orabulk, oradirect, pgcopy, teradata]
+		SqlString sourceSchema,         // e.g. "dbo" . Required by the methods Physical and DBPartition
+		SqlString sourceTable,          // e.g. "MyTable" . Required by the methods Physical and DBPartition
+		SqlString targetConnectionType, // see validTargetTypes
 		SqlString targetConnectString,
 		SqlString targetServer,
 		SqlBoolean isTargetTrusted,
@@ -190,20 +168,21 @@ namespace FastWrapper
 		SqlString targetDatabase,
 		SqlString targetSchema,         // Mandatory. eg "public"
 		SqlString targetTable,          // Mandatory. eg "CopyTable"
-		SqlString loadMode,             // "Append" or "Truncate"
+		SqlString loadMode,             // "Append", "Truncate" or "Create" (FastTransfer >= 1.1 : creates the target table when it does not exist, truncates it when it exists)
 		SqlInt32 batchSize,             // e.g. 130000
 		SqlBoolean useWorkTables,       // use staging work tables before final insert
-		SqlString method,               // distribution method for parallelism :"None", "Random", "DataDriven", "DBPartition", "RangeId", "Ntile", "Timepartition", "Ctid", "Rowid", "Physloc", "NZDataSlice"
+		SqlString method,               // distribution method for parallelism :"None", "Random", "DataDriven", "DBPartition", "RangeId", "Ntile", "Timepartition", "Physical" (FastTransfer >= 1.0). "Ctid", "Rowid", "Physloc", "NZDataSlice" are deprecated since FastTransfer 1.0
 		SqlString distributeKeyColumn,  // required if method in ["Random","DataDriven","RangeId","Ntile","Timepartition"]. For Timepartition : (datecolumn,year) | (datecolumn,year,month) | (datecolumn,year,month,day) | (datecolumn,year,week)
 		SqlString dataDrivenQuery,      // custom query for DataDriven method returning distinct values for distribution
 		SqlInt32 degree,                // concurrency degree if method != "None" useless if method = "None" should be != 1, can be less than 0 for dynamic degree (based on cpucount on the platform where FastTransfer is running. -2 = CpuCount/2)
 		SqlString mapMethod,            // "Position"(default) or "Name" (Automatic mapping of columns based on names (case insensitive) with tolerance on the order of columns. Non present columns in source or target are ignored. Name may mot be available for all target types (see doc))
 		SqlString runId,                // a run identifier for logging (can be a string for grouping or a unique identifier). Guid is used if not provide
 		SqlString settingsFile,         // path for a custom FastTransfer_Settings.json file, for custom logging		
-		SqlBoolean debug,               // for debugging purpose, if true, the FastTransfer_Settings.json file is created in the current directory with the default settings
+		SqlBoolean debug,               // if true, prints the command line (secrets masked) and the output of FastTransfer
 		SqlBoolean noBanner,            // suppress FastTransfer banner and version information at startup
 		SqlString license,              // license key file or url for FastTransfer (optional, can be null or empty if not required)
-		SqlString loglevel				// optional, can be "error", "warning", "information", "debug" (default is "information")
+		SqlString loglevel,             // optional, can be "error", "warning", "information", "debug", "verbose" (default is "information")
+		SqlString inferDataType         // "fast" (default), "best" or "allvarchar" : column types of the table created by loadMode "Create"
 			)
 		
 		{
@@ -256,16 +235,18 @@ namespace FastWrapper
 		// If license is provided, it can be null or empty if not required
 			string licenseVal = license.IsNull ? null : license.Value.Trim();
 
+			string inferDataTypeVal = inferDataType.IsNull ? null : inferDataType.Value.Trim();
+
 			// Default loglevel to "information"
 			string loglevelVal = "information";
 			// If provided, validate loglevel
 			if (!loglevel.IsNull)
 			{
 				string loglevelInput = loglevel.Value.Trim().ToLowerInvariant();
-				string[] validLogLevels = { "error", "warning", "information", "debug" };
+				string[] validLogLevels = { "error", "warning", "information", "debug", "verbose" };
 				if (Array.IndexOf(validLogLevels, loglevelInput) < 0)
 				{
-					throw new ArgumentException($"Invalid loglevel: '{loglevelInput}'. Use 'error', 'warning', 'information', or 'debug'. WARNING the parameter is Case Sensitive");
+					throw new ArgumentException($"Invalid loglevel: '{loglevelInput}'. Use 'error', 'warning', 'information', 'debug' or 'verbose'.");
 				}
 				loglevelVal = loglevelInput;
 			}
@@ -283,19 +264,41 @@ namespace FastWrapper
 			// Validate SourceConnectionType
 			string[] validSourceTypes = {
 			"clickhouse", "duckdb", "duckdbstream", "hana", "mssql", "mysql",
-			"nzsql", "odbc", "oledb", "oraodp", "pgcopy", "pgsql", "teradata"};
+			"nzsql", "odbc", "oledb", "oraodp", "pgcopy", "pgsql", "teradata",
+			"adbc_mssql", "adbc_pgsql", "adbc_oracle", "adbc_netezza", "adbc_db2", "adbc_teradata", "adbc_informix",
+			"backup_mssql", "backup_rman"};
 			if (Array.IndexOf(validSourceTypes, srcConnType) < 0)
 			{
-				throw new ArgumentException($"Invalid SourceConnectionType: '{srcConnType}'. Possible value are {string.Join(", ", validSourceTypes)}.");
+				throw new ArgumentException($"Invalid SourceConnectionType: '{srcConnType}'. Possible values are {string.Join(", ", validSourceTypes)}.");
 			}
 
 			// Validate TargetConnectionType
 			string[] validTargetTypes = {
 			"clickhousebulk", "duckdb", "hanabulk", "msbulk", "mysqlbulk",
-			"nzbulk", "orabulk", "oradirect", "pgcopy", "teradata"};
+			"nzbulk", "orabulk", "oradirect", "pgcopy", "pgsql", "teradata",
+			"adbc_mssql", "adbc_pgsql", "adbc_oracle", "adbc_netezza", "adbc_db2", "adbc_teradata", "adbc_informix"};
 			if (Array.IndexOf(validTargetTypes, tgtConnType) < 0)
 			{
-				throw new ArgumentException($"Invalid TargetConnectionType: '{tgtConnType}'. Possible value are {string.Join(", ", validTargetTypes)}.");
+				throw new ArgumentException($"Invalid TargetConnectionType: '{tgtConnType}'. Possible values are {string.Join(", ", validTargetTypes)}.");
+			}
+
+			// The pairing of the adbc_* and backup_* types is checked by FastTransfer, before anything runs.
+			bool isAdbcTarget = tgtConnType.StartsWith("adbc_", StringComparison.Ordinal);
+
+			// Backup sources (FastTransfer >= 1.1) : files read in place, with no database engine behind them.
+			// sourceServer = directory of the backups, sourceDatabase = names or patterns of the files.
+			bool isBackupSource = srcConnType == "backup_mssql" || srcConnType == "backup_rman";
+			if (isBackupSource)
+			{
+				if (srcTrusted || !string.IsNullOrEmpty(srcDsn) || !string.IsNullOrEmpty(srcProvider))
+				{
+					throw new ArgumentException($"{srcConnType} reads files : isSourceTrusted, sourceDSN and sourceProvider cannot be used.");
+				}
+				// backup_mssql only : user/password = private key of an encrypted backup
+				if (srcConnType == "backup_rman" && (!string.IsNullOrEmpty(srcUserVal) || !string.IsNullOrEmpty(srcPasswordVal)))
+				{
+					throw new ArgumentException("backup_rman does not use sourceUser or sourcePasswordSecure.");
+				}
 			}
 
 			// Source: either use connect string or explicit params
@@ -320,13 +323,14 @@ namespace FastWrapper
 					throw new ArgumentException("Must provide either sourceServer or sourceDSN if sourceConnectString is NULL.");
 				}
 				// DuckDB sources: the server is the .duckdb file or :memory: (no database, no credentials)
-				if (srcConnType != "duckdb" && srcConnType != "duckdbstream")
+				// DSN: it can hold the database and the credentials
+				if (srcConnType != "duckdb" && srcConnType != "duckdbstream" && string.IsNullOrEmpty(srcDsn))
 				{
 					if (string.IsNullOrEmpty(srcDatabaseVal))
 					{
 						throw new ArgumentException("Must provide sourceDatabase when not using sourceConnectString.");
 					}
-					if (!srcTrusted)
+					if (!srcTrusted && !isBackupSource)
 					{
 						if (string.IsNullOrEmpty(srcUserVal) || string.IsNullOrEmpty(srcPasswordVal))
 						{
@@ -402,10 +406,17 @@ namespace FastWrapper
 			bool hasMethod = !string.IsNullOrEmpty(methodVal);
 			if (hasMethod)
 			{
-				string[] validMethods = { "None", "Random", "DataDriven", "DBPartition", "RangeId", "Ntile", "Timepartition", "Ctid", "Rowid", "Physloc", "NZDataSlice" };
-				if (Array.IndexOf(validMethods, methodVal) < 0)
+				// Ctid, Rowid, Physloc and NZDataSlice: deprecated since FastTransfer 1.0, but Physical does not exist before
+				string[] validMethods = { "None", "Random", "DataDriven", "DBPartition", "RangeId", "Ntile", "Timepartition", "Physical", "Ctid", "Rowid", "Physloc", "NZDataSlice" };
+				string canonicalMethod = CliRunner.Canonical(methodVal, validMethods);
+				if (canonicalMethod == null)
 				{
-					throw new ArgumentException($"Invalid method: '{methodVal}'. use 'None', 'Random', 'DataDriven', 'DBPartition', 'RangeId', 'Ntile', 'Timepartition', 'Ctid', 'Rowid', 'Physloc' or 'NZDataSlice'. WARNING the parameter is Case Sensitive");
+					throw new ArgumentException($"Invalid method: '{methodVal}'. Possible values are {string.Join(", ", validMethods)}.");
+				}
+				methodVal = canonicalMethod;
+				if (isBackupSource && methodVal != "None" && methodVal != "Physical")
+				{
+					throw new ArgumentException($"{srcConnType} accepts the methods None and Physical only, not {methodVal}.");
 				}
 
 				if (!methodVal.Equals("None"))
@@ -433,21 +444,37 @@ namespace FastWrapper
 			bool hasMode = !string.IsNullOrEmpty(loadModeVal);
 			if (hasMode)
 			{
-				string[] validModes = { "Append", "Truncate" };
-				if (Array.IndexOf(validModes, loadModeVal) < 0)
+				string[] validModes = { "Append", "Truncate", "Create" };
+				string canonicalMode = CliRunner.Canonical(loadModeVal, validModes);
+				if (canonicalMode == null)
 				{
-					throw new ArgumentException($"Invalid loadmode: '{loadModeVal}'. Use 'Append' or 'Truncate'.  WARNING the parameter is Case Sensitive");
+					// FastTransfer also has Replace: it behaved like Append before 1.1, and is an alias of Create since
+					throw new ArgumentException($"Invalid loadmode: '{loadModeVal}'. Possible values are {string.Join(", ", validModes)}.");
 				}
+				loadModeVal = canonicalMode;
 			}
 
 			bool hasMapMethod = !string.IsNullOrEmpty(mapMethodVal);
 			if (hasMapMethod)
 			{
 				string[] validMapMethods = { "Position", "Name" };
-				if (Array.IndexOf(validMapMethods, mapMethodVal) < 0)
+				string canonicalMapMethod = CliRunner.Canonical(mapMethodVal, validMapMethods);
+				if (canonicalMapMethod == null)
 				{
-					throw new ArgumentException($"Invalid mapMethod: '{mapMethodVal}'. use 'Position' or 'Name'.  WARNING the parameter is Case Sensitive");
+					throw new ArgumentException($"Invalid mapMethod: '{mapMethodVal}'. Possible values are {string.Join(", ", validMapMethods)}.");
 				}
+				mapMethodVal = canonicalMapMethod;
+			}
+
+			if (!string.IsNullOrEmpty(inferDataTypeVal))
+			{
+				string[] validInferDataTypes = { "fast", "best", "allvarchar" };
+				string canonicalInferDataType = CliRunner.Canonical(inferDataTypeVal, validInferDataTypes);
+				if (canonicalInferDataType == null)
+				{
+					throw new ArgumentException($"Invalid inferDataType: '{inferDataTypeVal}'. Possible values are {string.Join(", ", validInferDataTypes)}.");
+				}
+				inferDataTypeVal = canonicalInferDataType;
 			}
 
 			// --------------------------------------------------------------------
@@ -473,309 +500,191 @@ namespace FastWrapper
 			// --------------------------------------------------------------------
 			// 3. Construct Command-Line Arguments
 			// --------------------------------------------------------------------
-			// We'll build this up in a string. We'll quote all values that might have spaces.
 			// The final invocation is: "exePath" <arguments>
+			var args = new ArgumentLine();
 
-			// Helper local function for quoting arguments
-			string Q(string val) => $"\"{val}\"";
-
-			// Start with empty arguments
-			string args = string.Empty;
-
-			// --sourceconnectiontype
-			args += $" --sourceconnectiontype {Q(srcConnType)}";
+			args.Add("--sourceconnectiontype", srcConnType);
 
 			// Source connection parameters
 			if (hasSrcConnString)
 			{
-				// --sourceconnectstring
-				args += $" --sourceconnectstring {Q(srcConnStr)}";
+				args.AddSecret("--sourceconnectstring", srcConnStr);
 			}
 			else
 			{
 				// Either server or DSN
 				if (!string.IsNullOrEmpty(srcServerVal))
 				{
-					args += $" --sourceserver {Q(srcServerVal)}";
-
-					// If provider is not null, add it
+					args.Add("--sourceserver", srcServerVal);
 					if (!string.IsNullOrEmpty(srcProvider))
-					{
-						args += $" --sourceprovider {Q(srcProvider)}";
-					}
+						args.Add("--sourceprovider", srcProvider);
 				}
 				else
 				{
-					// Then must be DSN
-					args += $" --sourcedsn {Q(srcDsn)}";
+					args.Add("--sourcedsn", srcDsn);
 				}
 
 				if (srcTrusted)
 				{
-					args += " --sourcetrusted";
+					args.AddSwitch("--sourcetrusted");
 				}
 				else
 				{
 					if (!string.IsNullOrEmpty(srcUserVal))
-					{
-						args += $" --sourceuser {Q(srcUserVal)}";
-					}
+						args.Add("--sourceuser", srcUserVal);
 					if (!string.IsNullOrEmpty(srcPasswordVal))
-					{
-						args += $" --sourcepassword {Q(srcPasswordVal)}";
-					}
+						args.AddSecret("--sourcepassword", srcPasswordVal);
 				}
 
 				if (!string.IsNullOrEmpty(srcDatabaseVal))
-				{
-					args += $" --sourcedatabase {Q(srcDatabaseVal)}";
-				}
+					args.Add("--sourcedatabase", srcDatabaseVal);
 			}
 
 			// Source Infos
 			if (!string.IsNullOrEmpty(fileInputVal))
-			{
-				args += $" --fileinput {Q(fileInputVal)}";
-			}
+				args.Add("--fileinput", fileInputVal);
 			else if (!string.IsNullOrEmpty(queryVal))
-			{
-				args += $" --query {Q(queryVal)}";
-			}
-			
+				args.Add("--query", queryVal);
+
 			if (!string.IsNullOrEmpty(srcTableVal) && !string.IsNullOrEmpty(srcSchemaVal))
 			{
-				args += $" --sourceschema {Q(srcSchemaVal)}";
-				args += $" --sourcetable {Q(srcTableVal)}";
+				args.Add("--sourceschema", srcSchemaVal);
+				args.Add("--sourcetable", srcTableVal);
 			}
 
-			// --targetconnectiontype
-			args += $" --targetconnectiontype {Q(tgtConnType)}";
+			args.Add("--targetconnectiontype", tgtConnType);
 
 			// Target connection parameters
 			if (hasTgtConnString)
 			{
-				// --targetconnectstring
-				args += $" --targetconnectstring {Q(tgtConnStr)}";
+				args.AddSecret("--targetconnectstring", tgtConnStr);
 			}
 			else
 			{
-				args += $" --targetserver {Q(tgtServerVal)}";
+				args.Add("--targetserver", tgtServerVal);
 
 				if (tgtTrusted)
 				{
-					args += " --targettrusted";
+					args.AddSwitch("--targettrusted");
 				}
 				else
 				{
 					if (!string.IsNullOrEmpty(tgtUserVal))
-					{
-						args += $" --targetuser {Q(tgtUserVal)}";
-					}
+						args.Add("--targetuser", tgtUserVal);
 					if (!string.IsNullOrEmpty(tgtPasswordVal))
-					{
-						args += $" --targetpassword {Q(tgtPasswordVal)}";
-					}
+						args.AddSecret("--targetpassword", tgtPasswordVal);
 				}
 
 				if (!string.IsNullOrEmpty(tgtDatabaseVal))
-				{
-					args += $" --targetdatabase {Q(tgtDatabaseVal)}";
-				}
+					args.Add("--targetdatabase", tgtDatabaseVal);
 			}
 
 			// Target Infos
-			args += $" --targetschema {Q(tgtSchemaVal)}";
-			args += $" --targettable {Q(tgtTableVal)}";
-			if (!string.IsNullOrEmpty(loadModeVal))
-			{
-				args += $" --loadmode {Q(loadModeVal)}";
-			}
-			if (batchSizeVal.HasValue)
-			{
-				args += $" --batchsize {batchSizeVal.Value}";
-			}
+			args.Add("--targetschema", tgtSchemaVal);
+			args.Add("--targettable", tgtTableVal);
+			if (hasMode)
+				args.Add("--loadmode", loadModeVal);
+			if (!string.IsNullOrEmpty(inferDataTypeVal))
+				args.Add("--inferdatatype", inferDataTypeVal);
+			// The ADBC drivers size their own batches: FastTransfer would only log a warning
+			if (batchSizeVal.HasValue && !isAdbcTarget)
+				args.Add("--batchsize", batchSizeVal.Value);
 			if (useWorkTablesVal)
-			{
-				args += " --useworktables";
-			}
+				args.AddSwitch("--useworktables");
 
 			// Advanced Parameters
 			if (hasMethod)
 			{
-				// e.g. --method "RangeId" ...
-				// If methodVal = "None" =>  --method None
-				args += $" --method {Q(methodVal)}";
-				if (!methodVal.Equals("None", StringComparison.OrdinalIgnoreCase))
+				args.Add("--method", methodVal);
+				if (methodVal != "None")
 				{
-					// If it's one of the partition-based
-					if (methodVal.Equals("random", StringComparison.OrdinalIgnoreCase) ||
-						methodVal.Equals("datadriven", StringComparison.OrdinalIgnoreCase) ||
-						methodVal.Equals("rangeid", StringComparison.OrdinalIgnoreCase) ||
-						methodVal.Equals("ntile", StringComparison.OrdinalIgnoreCase) ||
-						methodVal.Equals("timepartition", StringComparison.OrdinalIgnoreCase))
-					{
-						args += $" --distributeKeyColumn {Q(distKeyColVal)}";
-					}
-					args += $" --degree {degreeVal.Value}";
+					if (methodVal == "Random" || methodVal == "DataDriven" || methodVal == "RangeId" || methodVal == "Ntile" || methodVal == "Timepartition")
+						args.Add("--distributeKeyColumn", distKeyColVal);
+					args.Add("--degree", degreeVal.Value);
 				}
 			}
-		if (!string.IsNullOrEmpty(dataDrivenQueryVal))
-		{
-			args += $" --datadrivenquery {Q(dataDrivenQueryVal)}";
-		}
-		if (hasMapMethod)
-		{
-			args += $" --mapmethod {Q(mapMethodVal)}";
-		}
+			if (!string.IsNullOrEmpty(dataDrivenQueryVal))
+				args.Add("--datadrivenquery", dataDrivenQueryVal);
+			if (hasMapMethod)
+				args.Add("--mapmethod", mapMethodVal);
 
-		// Log Parameters
-		if (!string.IsNullOrEmpty(runIdVal))
-		{
-			args += $" --runid {Q(runIdVal)}";
-		}
-		if (!string.IsNullOrEmpty(settingsFileVal))
-		{
-			args += $" --settingsfile {Q(settingsFileVal)}";
-		}
+			// Log Parameters
+			if (!string.IsNullOrEmpty(runIdVal))
+				args.Add("--runid", runIdVal);
+			if (!string.IsNullOrEmpty(settingsFileVal))
+				args.Add("--settingsfile", settingsFileVal);
+			if (!string.IsNullOrEmpty(licenseVal))
+				args.AddLicense(licenseVal);
+			args.Add("--loglevel", loglevelVal);
+			if (noBannerVal)
+				args.AddSwitch("--nobanner");
 
-		// License (optional)
-		if (!string.IsNullOrEmpty(licenseVal))
-	{
-		args += $" --license {Q(licenseVal)}";
-	}
-
-	// Loglevel
-	if (!string.IsNullOrEmpty(loglevelVal))
-	{
-		args += $" --loglevel {Q(loglevelVal)}";
-	}
-	if (noBannerVal)
-	{
-		args += " --nobanner";
-	}
-
-	// Trim leading space
-	args = args.Trim();
-
-	//args4Log : for logging purpose, remove password or passwd info in the args string using regexp
-	string args4Log = args;
-	args4Log = System.Text.RegularExpressions.Regex.Replace(args4Log, @"--sourcepassword\s+""[^""]*""", "--sourcepassword \"<hidden>\"");
-	args4Log = System.Text.RegularExpressions.Regex.Replace(args4Log, @"--targetpassword\s+""[^""]*""", "--targetpassword \"<hidden>\"");
-	args4Log = System.Text.RegularExpressions.Regex.Replace(args4Log, @"--sourceconnectstring\s+""[^""]*""", "--sourceconnectstring \"<hidden>\"");
-	args4Log = System.Text.RegularExpressions.Regex.Replace(args4Log, @"--targetconnectstring\s+""[^""]*""", "--targetconnectstring \"<hidden>\"");
-
-	if (debugVal)
-	{			
-		//print the command line exe and args
-		SqlContext.Pipe.Send($"FastWrappers-TSQL {WrapperVersions.Wrapper} (validated with FastTransfer {WrapperVersions.FastTransfer})" + Environment.NewLine);
-		SqlContext.Pipe.Send("FastTransfer Command " + exePath + " " + args4Log + Environment.NewLine);
-	}
-			// --------------------------------------------------------------------
-			ProcessStartInfo psi = new ProcessStartInfo
+			if (debugVal)
 			{
-				FileName = exePath,
-				Arguments = args,
-				UseShellExecute = false, // maybe true ?
-				RedirectStandardOutput = true,
-				RedirectStandardError = true,
-				CreateNoWindow = true,				
-			};
+				CliRunner.Send($"FastWrappers-TSQL {WrapperVersions.Wrapper} (validated with FastTransfer {WrapperVersions.FastTransfer})" + Environment.NewLine);
+				CliRunner.Send("FastTransfer Command " + exePath + " " + args.ToDisplay() + Environment.NewLine);
+			}
 
-			
-
-
+			// --------------------------------------------------------------------
+			// 4. Run FastTransfer
+			// --------------------------------------------------------------------
 			try
 			{
-				using (Process proc = Process.Start(psi))
+				CliResult result = CliRunner.Run(exePath, args);
+				int exitCode = result.ExitCode;
+
+				if (debugVal)
+					CliRunner.Send(result.StdOut);
+
+				// Metrics logged at the end of the run
+				// "Total time : Elapsed=xxx ms" (FastTransfer >= 0.18 also logs "Transfer time : Elapsed=xxx ms" before it)
+				long totalRows = CliRunner.LastMetric(result.StdOut, @"Total rows\s*:\s*(\d+)");
+				long totalColumns = CliRunner.LastMetric(result.StdOut, @"Total columns\s*:\s*(\d+)");
+				long totalCells = CliRunner.LastMetric(result.StdOut, @"Total cells\s*:\s*(\d+)");
+				long totalTime = CliRunner.LastMetric(result.StdOut, @"Total time\s*:\s*Elapsed\s*=\s*(\d+)\s*ms");
+
+				// Send metrics to the SQL client as a table output added to the parameters (exepted the passwords and connect strings)
+				SqlDataRecord record = new SqlDataRecord(
+					new SqlMetaData("targetdatabase", SqlDbType.NVarChar, 128),
+					new SqlMetaData("targetSchema", SqlDbType.NVarChar, 128),
+					new SqlMetaData("targetTable", SqlDbType.NVarChar, 128),
+					new SqlMetaData("TotalRows", SqlDbType.BigInt),
+					new SqlMetaData("TotalColumns", SqlDbType.Int),
+					new SqlMetaData("TotalCells", SqlDbType.BigInt),
+					new SqlMetaData("TotalTimeMs", SqlDbType.BigInt),
+					new SqlMetaData("Status", SqlDbType.Int),
+					new SqlMetaData("StdErr", SqlDbType.NVarChar, -1) // -1 for max length (unlimited)
+				);
+
+				var errorMsg = string.Empty;
+				if (exitCode != 0)
 				{
-					
-					
-					// Read output by 
-					string stdout = proc.StandardOutput.ReadToEnd();
-					string stderr = proc.StandardError.ReadToEnd();
+					errorMsg = $"FastTransfer process failed with exit code {exitCode}. See stderr for details.";
+					errorMsg += Environment.NewLine + CliRunner.Tail(result.StdOut, 3000);
+				}
 
-					proc.WaitForExit();
-					int exitCode = proc.ExitCode;
+				record.SetString(0, tgtDatabaseVal ?? string.Empty);
+				record.SetString(1, tgtSchemaVal ?? string.Empty);
+				record.SetString(2, tgtTableVal ?? string.Empty);
+				record.SetInt64(3, totalRows);
+				record.SetInt32(4, (int)totalColumns);
+				record.SetInt64(5, totalCells);
+				record.SetInt64(6, totalTime);
+				record.SetInt32(7, exitCode); // Status: 0 for success, non-zero for error
+				record.SetString(8, errorMsg);
 
-					if (debugVal)
-					{
-						// Send the output back to the SQL client
-						if (!string.IsNullOrEmpty(stdout))
-						{
-							// Diviser la sortie en morceaux de 4000 caractères
-							int chunkSize = 4000;
-							for (int i = 0; i < stdout.Length; i += chunkSize)
-							{
-								string chunk = stdout.Substring(i, Math.Min(chunkSize, stdout.Length - i));
-								SqlContext.Pipe.Send(chunk);
-							}
-						}
-					}
-					// Extract some metrics from the end of the stdout (last 3000 characters) and search for 
-					// Total rows : xxxx to get the number of rows processed
-					// Total columns : xxxx to get the number of columns processed
-					// Total cells : xxxx to get the number of cells processed
-					// Total time : Elapsed=xxxx ms to get the total time taken in milliseconds
-					// Target table : ... -|- TargetTable -|- Completed Load
+				SqlContext.Pipe.SendResultsStart(record);
+				SqlContext.Pipe.SendResultsRow(record);
+				SqlContext.Pipe.SendResultsEnd();
 
-					if (stdout.Length > 3000)
-					{
-						stdout = stdout.Substring(stdout.Length - 3000);
-					}
+				if (!string.IsNullOrEmpty(result.StdErr))
+				{
+					CliRunner.Send("FastTransfer stderr:\r\n" + result.StdErr);
+				}
 
-					// Extract metrics from stdout using regex
-					string totalRows = System.Text.RegularExpressions.Regex.Match(stdout, @"Total rows\s*:\s*(\d+)").Groups[1].Value;
-					string totalColumns = System.Text.RegularExpressions.Regex.Match(stdout, @"Total columns\s*:\s*(\d+)").Groups[1].Value;
-					string totalCells = System.Text.RegularExpressions.Regex.Match(stdout, @"Total cells\s*:\s*(\d+)").Groups[1].Value;
-					// "Total time : Elapsed=xxx ms" (FastTransfer >= 0.18 also logs "Transfer time : Elapsed=xxx ms" before it)
-					string totalTime = System.Text.RegularExpressions.Regex.Match(stdout, @"Total time\s*:\s*Elapsed\s*=\s*(\d+)\s*ms").Groups[1].Value;
-
-					// Send metrics to the SQL client as a table output added to the parameters (exepted the passwords and connect strings)
-					SqlDataRecord record = new SqlDataRecord(
-						new SqlMetaData("targetdatabase", SqlDbType.NVarChar, 128),
-						new SqlMetaData("targetSchema", SqlDbType.NVarChar, 128),
-						new SqlMetaData("targetTable", SqlDbType.NVarChar, 128),
-						new SqlMetaData("TotalRows", SqlDbType.BigInt),
-						new SqlMetaData("TotalColumns", SqlDbType.Int),
-						new SqlMetaData("TotalCells", SqlDbType.BigInt),
-						new SqlMetaData("TotalTimeMs", SqlDbType.BigInt),
-						new SqlMetaData("Status", SqlDbType.Int),
-						new SqlMetaData("StdErr", SqlDbType.NVarChar, -1) // -1 for max length (unlimited)
-					);
-
-					var errorMsg = string.Empty;
-					if (exitCode != 0)
-					{
-						errorMsg = $"FastTransfer process failed with exit code {exitCode}. See stderr for details.";
-						errorMsg += Environment.NewLine + stdout;
-					}
-
-
-					record.SetString(0, tgtDatabaseVal ?? string.Empty);
-					record.SetString(1, tgtSchemaVal ?? string.Empty);
-					record.SetString(2, tgtTableVal ?? string.Empty);
-					record.SetInt64(3, Int64.TryParse(totalRows, out Int64 rows) ? rows : 0);
-					record.SetInt32(4, int.TryParse(totalColumns, out int cols) ? cols : 0);
-					record.SetInt64(5, Int64.TryParse(totalCells, out Int64 cells) ? cells : 0);
-					record.SetInt64(6, Int64.TryParse(totalTime, out Int64 time) ? time : 0);
-					record.SetInt32(7, exitCode); // Status: 0 for success, non-zero for error
-					record.SetString(8, errorMsg);
-
-
-					SqlContext.Pipe.SendResultsStart(record);
-					SqlContext.Pipe.SendResultsRow(record);
-					SqlContext.Pipe.SendResultsEnd();
-
-
-					if (!string.IsNullOrEmpty(stderr))
-					{
-						SqlContext.Pipe.Send("FastTransfer stderr:\r\n" + stderr);
-					}
-
-					if (exitCode != 0)
-					{
-						throw new Exception($"FastTransfer process returned exit code {exitCode}.");
-					}
+				if (exitCode != 0)
+				{
+					throw new Exception($"FastTransfer process returned exit code {exitCode}.");
 				}
 			}
 			catch (Exception ex)

@@ -1,4 +1,4 @@
-﻿-- Wrapper for FastBCP (FastWrappers-TSQL 1.2.0, validated with FastBCP 1.6.7)
+﻿-- Wrapper for FastBCP (FastWrappers-TSQL 1.3.0, validated with FastBCP 1.9.0)
 
 -- Sample usage of the xp_RunFastBCP_secure stored procedure
 -- EXEC dbo.xp_RunFastBCP_secure
@@ -98,7 +98,7 @@ CREATE PROCEDURE [dbo].[xp_RunFastBCP_secure]
 @sourceprovider [nvarchar](1000) = NULL,
 @sourceserver [nvarchar](255) = NULL,
 @sourceuser [nvarchar](1000) = NULL,
-@sourcepasswordSecure [nvarchar](255) = NULL,
+@sourcepasswordSecure [nvarchar](4000) = NULL,
 @isTrusted [bit] = 0,
 @sourcedatabase [nvarchar](1000) = NULL,
 @applicationintent [nvarchar](20) = 'ReadOnly',
@@ -127,7 +127,7 @@ CREATE PROCEDURE [dbo].[xp_RunFastBCP_secure]
 @settingsfile [nvarchar](4000) = NULL,
 @config [nvarchar](4000) = NULL,
 @cloudprofile [nvarchar](2000) = NULL,
-@license nvarchar(4000) = NULL,
+@license [nvarchar](4000) = NULL,
 @loglevel nvarchar(50) = 'Information',
 @nobanner [bit] = 0,
 @debug [bit] = 0
