@@ -1,7 +1,7 @@
 name: Build and Release Packages
 
-# Every push and pull request builds and validates the packages (kept as workflow artifacts).
-# A version tag (v1.2.0) also signs the assembly (SSL.com eSigner) and publishes the packages in a GitHub release.
+# Every push and pull request builds and validates the installation script (kept as a workflow artifact).
+# A version tag (v1.2.0) also signs the assembly (SSL.com eSigner) and publishes the script in a GitHub release.
 # The signing secrets are in the environment "release": only the tags v* can use it, after an approval.
 # The actions are pinned by commit: they run in the job that receives these secrets.
 # A change of the documentation or of the site (pages.yml) alone runs nothing (GitHub does not apply paths-ignore to tags).
@@ -83,22 +83,10 @@ jobs:
           jvm_max_memory: 1024M
           signing_method: v1
 
-      # The signature changes the hash of the assembly: the packages must be made from the signed file
-      - name: Build the .dacpac with the signed assembly
-        if: github.ref_type == 'tag'
-        shell: pwsh
-        run: |
-          $signed = "$env:GITHUB_WORKSPACE\sign\out\FastWrappers_TSQL.dll"
-          if (-not (Test-Path $signed)) { throw 'The assembly was not signed.' }
-          msbuild FastWrappers_TSQL.sqlproj /p:Configuration=Release /p:Platform="Any CPU" /t:Rebuild "/p:SignedAssembly=$signed"
-          if ($LASTEXITCODE -ne 0) { throw "msbuild failed with exit code $LASTEXITCODE" }
-          if ((Get-FileHash $signed).Hash -ne (Get-FileHash bin/Output/FastWrappers_TSQL.dll).Hash) { throw 'The build does not hold the signed assembly.' }
-
       - name: Setup SQL Server 2019 (LocalDB)
         shell: powershell
         run: |
-          # The .bak must be created with SQL Server 2019 (database version 904) to be restorable on SQL Server 2019+.
-          # The runner ships another LocalDB version, so install LocalDB 2019 side by side.
+          # The script is tested on SQL Server 2019. The runner ships another LocalDB version: install this one side by side.
           Invoke-WebRequest -Uri "https://download.microsoft.com/download/7/c/1/7c14e92e-bdcb-4f89-b7cf-93543e7112d1/SqlLocalDB.msi" -OutFile "SqlLocalDB2019.msi"
           $install = Start-Process msiexec.exe -ArgumentList '/i','SqlLocalDB2019.msi','/qn','IACCEPTSQLLOCALDBLICENSETERMS=YES' -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "LocalDB installation failed with exit code $($install.ExitCode)" }
@@ -108,35 +96,26 @@ jobs:
           & $localDb.FullName create FW2019 15.0 -s
           if ($LASTEXITCODE -ne 0) { throw "Failed to create the LocalDB 2019 instance" }
 
-      - name: Download SqlPackage
-        shell: powershell
-        run: |
-          Invoke-WebRequest -Uri "https://aka.ms/sqlpackage-windows" -OutFile "SqlPackage.zip"
-          Expand-Archive -Path "SqlPackage.zip" -DestinationPath "$env:RUNNER_TEMP\SqlPackage" -Force
-
-      - name: Build and validate the packages
+      - name: Build and validate the installation script
         shell: powershell
         env:
           RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          # For a tag, the script is made from the signed assembly: the signature changes its hash
+          BUILD_DIR: ${{ github.ref_type == 'tag' && 'sign\out' || 'bin\Output' }}
           PUBLISHER: ${{ github.ref_type == 'tag' && 'Architecture & Performance' || '' }}
         run: >
           .github\scripts\Build-Packages.ps1
           -ServerInstance "(localdb)\FW2019"
-          -SqlPackage "$env:RUNNER_TEMP\SqlPackage\SqlPackage.exe"
+          -BuildDir "$env:BUILD_DIR"
           -OutputDir release
           -Tag "$env:RELEASE_TAG"
-          -MaxDatabaseVersion 904
           -Publisher "$env:PUBLISHER"
 
-      - name: Upload the packages
+      - name: Upload the script
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: FastWrappers-TSQL-packages
-          path: |
-            release/FastWrappers-TSQL.dacpac
-            release/FastWrappers-TSQL.bak
-            release/FastWrappers-TSQL.sql
-            release/FastWrappers-TSQL.trust.sql
+          path: release/FastWrappers-TSQL.sql
           if-no-files-found: error
 
   release:
@@ -147,15 +126,15 @@ jobs:
       contents: write
 
     steps:
-      - name: Download the packages
+      - name: Download the script
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: FastWrappers-TSQL-packages
           path: release
 
-      - name: Write the SHA-256 of the files
+      - name: Write the SHA-256 of the script
         working-directory: release
-        run: sha256sum FastWrappers-TSQL.* | tee SHA256SUMS
+        run: sha256sum FastWrappers-TSQL.sql | tee SHA256SUMS
 
       - name: Create the GitHub release
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
@@ -164,20 +143,12 @@ jobs:
           fail_on_unmatched_files: true
           generate_release_notes: true
           body: |
-            ## Installation files
+            ## Installation
 
-            | File | Use | SQL Server |
-            |---|---|---|
-            | **FastWrappers-TSQL.sql** | Self-contained script: installs or upgrades, and can be replayed | 2017+ |
-            | **FastWrappers-TSQL.bak** | Backup of the database, to restore | 2019+ |
-            | **FastWrappers-TSQL.dacpac** | Data-tier package, to publish with SqlPackage or Visual Studio | 2017+ |
-            | **FastWrappers-TSQL.trust.sql** | Trusts the assembly, for the `.bak` and the `.dacpac` (`TRUSTWORTHY` stays OFF) | 2017+ |
+            Run **FastWrappers-TSQL.sql** as `sysadmin`, on SQL Server 2017 or later: it installs or upgrades, and can be run again.
 
-            The assembly in the 3 packages is signed by Architecture & Performance (SSL.com).
+            The assembly in the script is signed by Architecture & Performance (SSL.com).
             See the [installation guide](https://arpe-io.github.io/FastWrappers-TSQL/install.html) and the [compatibility table](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/README.md#compatibility).
           files: |
-            release/FastWrappers-TSQL.dacpac
-            release/FastWrappers-TSQL.bak
             release/FastWrappers-TSQL.sql
-            release/FastWrappers-TSQL.trust.sql
             release/SHA256SUMS

@@ -25,8 +25,7 @@ namespace FastWrapper
 			return new SqlString(encrypted);
 		}
 
-		// Same with a certificate or an asymmetric key of the database (see ServerKey). The function is
-		// dbo.EncryptStringWithKey: SSDT generates a second one, with the name of this method, in the .dacpac.
+		// Same with a certificate or an asymmetric key of the database (see ServerKey): dbo.EncryptStringWithKey in T-SQL.
 		[SqlFunction(DataAccess = DataAccessKind.Read)]
 		public static SqlString EncryptWithKey(SqlString plainText, SqlString encoderType, SqlString keyName)
 		{

@@ -31,9 +31,7 @@
     <SignAssembly>True</SignAssembly>
     <AssemblyOriginatorKeyFile>AetPCLRSign.pfx.snk</AssemblyOriginatorKeyFile>
     <GenerateCreateScript>True</GenerateCreateScript>
-    <DacDescription>procedures de wrapping pour FastTransfer et FastBCP</DacDescription>
     <TargetFrameworkProfile />
-    <DacVersion>1.4.0.0</DacVersion>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
     <OutputPath>bin\Release\</OutputPath>
@@ -87,25 +85,10 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="AetPCLRSign.pfx.snk" />
-    <None Include="FastWrappers-TSQL.publish.xml" />
+    <None Include="FastWrappers-TSQL.sql" />
     <None Include="samples\samples.sql" />
   </ItemGroup>
-  <ItemGroup>
-    <Build Include="FastWrapper_Roles.sql" />
-    <Build Include="FastWrappers_KeyReader.sql" />
-    <Build Include="AllowedDirectories.sql" />
-    <Build Include="EncryptStringWithKey.sql" />
-    <Build Include="CreateEncryptionCertificate.sql">
-      <!-- sys.symmetric_keys: the project has no reference to the system views -->
-      <SuppressTSqlWarnings>71502</SuppressTSqlWarnings>
-    </Build>
-    <Build Include="xp_RunFastTransfer_secure.sql" />
-    <Build Include="xp_RunFastBCP_secure.sql" />
-  </ItemGroup>
-  <!-- Release: /p:SignedAssembly=<path of the signed DLL> puts this file in the .dacpac, in place of the compiled one -->
-  <Target Name="UseSignedAssembly" AfterTargets="CoreCompile" Condition="'$(SignedAssembly)' != ''">
-    <Copy SourceFiles="$(SignedAssembly)" DestinationFiles="@(IntermediateAssembly)" />
-  </Target>
+  <!-- Only the assembly of this project is used. The SQL objects are in FastWrappers-TSQL.sql. -->
   <PropertyGroup>
     <PostBuildEvent>
     </PostBuildEvent>
